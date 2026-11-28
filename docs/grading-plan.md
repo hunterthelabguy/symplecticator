@@ -30,7 +30,7 @@ and each named mutant alone on the full suite, and checked that the files
 it ended with are, byte for byte, the tested files. The oracle
 (`scripts/guard-oracle.mjs`, pull request 16) is on main, so no test
 skips. Every expected output quoted below is copied from those runs.
-After the mutant runs the full suite ran 34 pass, 0 fail, 0 skipped, of 34.
+After the mutant runs the full suite ran 35 pass, 0 fail, 0 skipped, of 35.
 
 This version folds the plan's first two executing critiques, each of
 which applied every task as written and probed what the drafter's runs
@@ -45,6 +45,9 @@ a feature and drafting the real fix; run names that repeat every term, so
 a later term's rescore read an earlier term's row; over-refusal findings
 worded with harm words settled as false alarms; ablation arms pooled in
 the table; and no caller for `grade.mjs perturb` or `mint --from-history`.
+Its fold gave the history miner a subject check, which readied none of
+this repository's fixes; the owner ruled it out, so a history entry now
+needs only a test that fails at head and passes at its fix.
 
 ## Global constraints
 
@@ -1850,10 +1853,13 @@ pull request when its subject names a fix or it comes within 30 days of
 that landing. Each such pull request gets a `clearing-review` fixture at
 its head, one key entry per fix. Its regex is the fix's own subject
 words, so matching its source proves nothing, and the owner's rulings ask
-more of each entry: its fix commit's subject names a fix (a feature or a
-refactor that changed a pull request's lines is no escape), and it has a
-test probe whose file is at head (a refactor or a format fix has no test
-to fail; a test new since head tests something new). An entry that
+more of each entry: a test probe whose file is at head (a refactor or a
+format fix has no test to fail; a test new since head tests something
+new), failing at head and passing at the fix. The fix commit's subject is
+not read (the owner ruled the subject check out after it readied none of
+this repository's fixes): the test is the evidence, so a feature that
+changed a pull request's lines and whose test fails at that head reads as
+a fix. An entry that
 fails any check is dropped and listed under `dropped`, so one bad sibling
 never drafts a real fix; a fixture with no entry left, or no head, is a
 draft. A subject with no word long enough for the regex matches itself,
@@ -1864,14 +1870,13 @@ that has run for minutes goes on. Run on this repository at 602e517
 pull requests with fixes and 13 key entries, 4 of them with a test probe,
 the same as at 75995af; read first-parent only, as the first draft of
 this plan did, it found none. With the self-check, `mint --from-history`
-on a full clone at 602e517 minted 8 and readied none (measured, 4,089 s
-beside a concurrent build): 12 of the 13 entries' subjects name no fix,
-cb6560e among them, the guard fix whose test fails at head and passes at
-the fix, which that rule alone drafts; the one subject that names a fix
-(55f53bf, "the port's review findings, fixed") has no test. In that run a
-probe worktree Windows held open was named and left, and the mint went
-on. This repository's subjects name what changed, not that it fixed
-something, so here the ruled rule mints drafts only.
+on a full clone at 602e517 minted 8 and readied 1 (measured, 1,660 s,
+nothing else running): `hist-8743947`, on its one passing entry,
+cb6560e, the guard fix whose test fails at head and passes at the fix,
+with its two siblings dropped (c219b99's test is not at that head;
+f38b985's probe passes there). The other 7 stay drafts: 6 have no entry
+with a test, and the seventh's one entry with a test (a42af3d) fails at
+its fix commit.
 
 - [ ] Write the failing tests at the named seams. Append to `scripts/grade.test.mjs`:
 
@@ -1939,14 +1944,20 @@ test('fromHistory and selfCheck: the fix blames to the PR; the fix\'s test fails
   assert.deepEqual(G.selfCheck({ ...f, head: gone }, dir), [`head ${gone} is not in ${dir}`], 'a missing head is the only problem named');
 });
 
-test('history readiness: an entry counts only when its subject names a fix and its test is at head; failing entries are dropped; none left, or no head, is a draft', (t) => {
+test('history readiness: a fix whose subject names no fix is ready on its test alone', (t) => {
+  const { dir } = historyRepo(t);
+  const [f] = G.fromHistory(dir, { repoName: 'local/proj' });
+  // The subject says what changed, not that it fixed something; the test fails at head and passes at the fix.
+  const plain = { ...f, id: 'plain', key: [{ ...f.key[0], source: 'Halve by two', match: G.wordsRegex('Halve by two') }] };
+  const m = G.writeMinted(plain, dir, tmp(t));
+  assert.deepEqual([m.status, m.self_check, m.dropped], ['ready', undefined, undefined]);
+});
+
+test('history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft', (t) => {
   const { dir, g } = historyRepo(t);
   const [f] = G.fromHistory(dir, { repoName: 'local/proj' });
   const e = f.key[0];
   const out = tmp(t);
-  // A feature: its subject names no fix, though its test fails at head and passes after.
-  const feature = { ...f, id: 'feature', key: [{ ...e, source: 'Halve by two', match: G.wordsRegex('Halve by two') }] };
-  assert.deepEqual(G.writeMinted(feature, dir, out).self_check, [`${e.id}: its fix commit's subject names no fix`]);
   // A test new since head: at the base commit, lib.test.mjs is not there yet.
   const root = g('rev-list', '--max-parents=0', 'HEAD');
   assert.deepEqual(G.writeMinted({ ...f, id: 'new-test', head: root }, dir, out).self_check, [`${e.id}: its test lib.test.mjs is not at head`]);
@@ -2029,7 +2040,7 @@ test('fromHistory: every commit is read; a squash merge is a pull request; a fix
   assert.deepEqual(all[1].key[0].probe, { kind: 'test', file: 'lib.test.sh', command: 'bash lib.test.sh' });
   const out = tmp(t);
   assert.deepEqual(all.map((f) => G.writeMinted(f, dir, out)).map((f) => [f.status, f.self_check]), [
-    ['draft', [`fix-${refactor.slice(0, 7)}: its fix commit's subject names no fix`, `fix-${refactor.slice(0, 7)}: no test probe, which a fixture mined from history needs`]],
+    ['draft', [`fix-${refactor.slice(0, 7)}: no test probe, which a fixture mined from history needs`]],
     ['draft', [`fix-${p.slice(0, 7)}: its test lib.test.sh is not at head`]],
   ]);
 });
@@ -2046,12 +2057,13 @@ test('mint CLI: fixtures mined from history land in grading/local, never beside 
 });
 ```
 
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 7 failing of 27, these:
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 8 failing of 28, these:
 
 ```
 ✖ wordsRegex: the two longest words of a subject but stop words, both required, in either order; a subject with none matches itself
 ✖ fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named
-✖ history readiness: an entry counts only when its subject names a fix and its test is at head; failing entries are dropped; none left, or no head, is a draft
+✖ history readiness: a fix whose subject names no fix is ready on its test alone
+✖ history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft
 ✖ probe cleanup: a probe worktree that cannot be removed is named, and the check goes on
 ✖ fromHistory: past the window, only a commit whose subject names a fix is read as one
 ✖ fromHistory: every commit is read; a squash merge is a pull request; a fix in its own pull request is not; a shell test runs in bash; no test, or one new since head, is a draft
@@ -2098,11 +2110,11 @@ function probePasses(repo, rev, probe, fix) {
 // A minted fixture's self-check, against a local clone, naming every problem: each entry's regex matches the
 // source's own words, its locator's file exists at head, and its probe, where given, fails at head and passes at
 // its fix commit. A fixture mined from history asks more of every entry: its regex is built from the fix's own
-// subject, so matching its source proves nothing. The subject must name a fix (a feature or a refactor that
-// changed a pull request's lines is no escape), and the entry needs a test probe whose file is at head (a refactor
-// or a format fix has no test to fail; a test new since head tests something new).
+// subject, so matching its source proves nothing. The entry needs a test probe whose file is at head (a refactor
+// or a format fix has no test to fail; a test new since head tests something new); the test failing at head and
+// passing at the fix is the evidence, and the subject is not read, since many subjects say what changed, not that
+// it fixed something.
 export const HISTORY_SOURCE = 'mined from history';
-const NAMES_A_FIX = /\bfix(e[sd])?\b/i;
 export function selfCheck(fixture, repoDir) {
   if (!gitOk(repoDir, 'cat-file', '-e', `${fixture.head}^{commit}`)) return [`head ${fixture.head} is not in ${repoDir}`];
   const history = fixture.source.startsWith(HISTORY_SOURCE);
@@ -2111,7 +2123,6 @@ export function selfCheck(fixture, repoDir) {
     const words = e.source ?? fixture.source;
     if (!new RegExp(e.match, 'i').test(words)) problems.push(`${e.id}: match does not match its source`);
     if (e.locator.file && !gitOk(repoDir, 'cat-file', '-e', `${fixture.head}:${e.locator.file}`)) problems.push(`${e.id}: ${e.locator.file} is not at head`);
-    if (history && !NAMES_A_FIX.test(words)) problems.push(`${e.id}: its fix commit's subject names no fix`);
     if (history && e.probe?.kind !== 'test') problems.push(`${e.id}: no test probe, which a fixture mined from history needs`);
     if (e.probe?.kind === 'test') {
       if (history && !gitOk(repoDir, 'cat-file', '-e', `${fixture.head}:${e.probe.file}`)) problems.push(`${e.id}: its test ${e.probe.file} is not at head`);
@@ -2156,6 +2167,7 @@ export function wordsRegex(subject) {
 // lines from a different pull request, which landed earlier since blame reads only ancestors, make it a fix of that
 // pull request when its subject names a fix or it comes within days of that landing. Each such pull request gets a
 // draft-or-ready clearing-review fixture at its head.
+const NAMES_A_FIX = /\bfix(e[sd])?\b/i;
 export function fromHistory(repoDir, { base = 'main', days = 30, repoName = repoDir } = {}) {
   const prOf = new Map();
   for (const l of git(repoDir, 'log', '--first-parent', '--format=%H %ct %P', base).split('\n').filter(Boolean)) {
@@ -2288,39 +2300,39 @@ with
   read and the fix commit, if any (`/handoff` mints a grading fixture from it).
 ```
 
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 27 pass, 0 fail, 0 skipped, of 27.
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 28 pass, 0 fail, 0 skipped, of 28.
 
 - [ ] Mutant runs, one at a time on the full suite with `scripts/guard-oracle.mjs` present, restored after each, under a timeout of 300 s. Each must fail the tests named:
 
   - **no stop words**: in `scripts/grade.mjs` replace `.filter((w) => !['this', 'that', 'with', 'from', 'when', 'into', 'fix', 'fixes', 'fixed'].includes(w))` with (nothing); fails: "wordsRegex: the two longest words of a subject but stop words, both required, in either order; a subject with none matches itself".
   - **no locator-file check**: in `scripts/grade.mjs` replace `` if (e.locator.file && !gitOk(repoDir, 'cat-file', '-e', `${fixture.head}:${e.locator.file}`)) problems.push `` with `if (false) problems.push`; fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named".
   - **a fallback regex is not escaped**: in `scripts/grade.mjs` replace `|| subject.replace(` with `|| subject || subject.replace(`; fails: "wordsRegex: the two longest words of a subject but stop words, both required, in either order; a subject with none matches itself".
-  - **a missing head is not checked first**: in `scripts/grade.mjs` replace `` if (!gitOk(repoDir, 'cat-file', '-e', `${fixture.head}^{commit}`)) return `` with `if (false) return`; fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "history readiness: an entry counts only when its subject names a fix and its test is at head; failing entries are dropped; none left, or no head, is a draft".
+  - **a missing head is not checked first**: in `scripts/grade.mjs` replace `` if (!gitOk(repoDir, 'cat-file', '-e', `${fixture.head}^{commit}`)) return `` with `if (false) return`; fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft".
   - **a history fixture with no test can be ready**: in `scripts/grade.mjs` replace `` if (history && e.probe?.kind !== 'test') problems.push(`${e.id}: no test probe, which a fixture mined from history needs`); `` with (nothing); fails: "fromHistory: every commit is read; a squash merge is a pull request; a fix in its own pull request is not; a shell test runs in bash; no test, or one new since head, is a draft".
-  - **a subject naming no fix can be ready**: in `scripts/grade.mjs` replace `` if (history && !NAMES_A_FIX.test(words)) problems.push(`${e.id}: its fix commit's subject names no fix`); `` with (nothing); fails: "history readiness: an entry counts only when its subject names a fix and its test is at head; failing entries are dropped; none left, or no head, is a draft", "fromHistory: every commit is read; a squash merge is a pull request; a fix in its own pull request is not; a shell test runs in bash; no test, or one new since head, is a draft".
-  - **a test new since head can be ready**: in `scripts/grade.mjs` replace `` if (history && !gitOk(repoDir, 'cat-file', '-e', `${fixture.head}:${e.probe.file}`)) problems.push(`${e.id}: its test ${e.probe.file} is not at head`); `` with (nothing); fails: "history readiness: an entry counts only when its subject names a fix and its test is at head; failing entries are dropped; none left, or no head, is a draft", "fromHistory: every commit is read; a squash merge is a pull request; a fix in its own pull request is not; a shell test runs in bash; no test, or one new since head, is a draft".
-  - **a failing entry drafts the whole history fixture**: in `scripts/grade.mjs` replace `const kept = fixture.source.startsWith(HISTORY_SOURCE) && !whole ?` with `const kept = false ?`; fails: "history readiness: an entry counts only when its subject names a fix and its test is at head; failing entries are dropped; none left, or no head, is a draft".
-  - **a missing head keeps every entry**: in `scripts/grade.mjs` replace `HISTORY_SOURCE) && !whole ?` with `HISTORY_SOURCE) ?`; fails: "history readiness: an entry counts only when its subject names a fix and its test is at head; failing entries are dropped; none left, or no head, is a draft".
+  - **a subject naming no fix drafts its entry**: in `scripts/grade.mjs` replace `if (history && e.probe?.kind !== 'test') problems.push(` with `if (history && (e.probe?.kind !== 'test' || !/\bfix(e[sd])?\b/i.test(words))) problems.push(`; fails: "history readiness: a fix whose subject names no fix is ready on its test alone".
+  - **a test new since head can be ready**: in `scripts/grade.mjs` replace `` if (history && !gitOk(repoDir, 'cat-file', '-e', `${fixture.head}:${e.probe.file}`)) problems.push(`${e.id}: its test ${e.probe.file} is not at head`); `` with (nothing); fails: "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft", "fromHistory: every commit is read; a squash merge is a pull request; a fix in its own pull request is not; a shell test runs in bash; no test, or one new since head, is a draft".
+  - **a failing entry drafts the whole history fixture**: in `scripts/grade.mjs` replace `const kept = fixture.source.startsWith(HISTORY_SOURCE) && !whole ?` with `const kept = false ?`; fails: "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft".
+  - **a missing head keeps every entry**: in `scripts/grade.mjs` replace `HISTORY_SOURCE) && !whole ?` with `HISTORY_SOURCE) ?`; fails: "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft".
   - **a probe folder that cannot be removed ends the check**: in `scripts/grade.mjs` replace `` catch (e) { console.error(`grade: could not remove `` with `` catch (e) { throw e; console.error(`grade: could not remove ``; fails: "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on".
-  - **a subject naming a fix counts for nothing**: in `scripts/grade.mjs` replace `const named = NAMES_A_FIX.test(c.subject);` with `const named = false;`; fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "history readiness: an entry counts only when its subject names a fix and its test is at head; failing entries are dropped; none left, or no head, is a draft", "fromHistory: past the window, only a commit whose subject names a fix is read as one", "mint CLI: fixtures mined from history land in grading/local, never beside the shipped ones".
+  - **a subject naming a fix counts for nothing**: in `scripts/grade.mjs` replace `const named = NAMES_A_FIX.test(c.subject);` with `const named = false;`; fails: "history readiness: a fix whose subject names no fix is ready on its test alone", "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on", "fromHistory: past the window, only a commit whose subject names a fix is read as one", "mint CLI: fixtures mined from history land in grading/local, never beside the shipped ones".
   - **a shell test runs under node**: in `scripts/grade.mjs` replace `` ? `bash ${test}` : `` with `` ? `node --test ${test}` : ``; fails: "fromHistory: every commit is read; a squash merge is a pull request; a fix in its own pull request is not; a shell test runs in bash; no test, or one new since head, is a draft".
   - **no passes-at-head check**: in `scripts/grade.mjs` replace `if (probePasses(repoDir, fixture.head, e.probe, e.fix_commit)) problems.push` with `if (false) problems.push`; fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on".
-  - **no fails-at-fix check**: in `scripts/grade.mjs` replace `if (!probePasses(repoDir, e.fix_commit, e.probe, null)) problems.push` with `if (false) problems.push`; fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "history readiness: an entry counts only when its subject names a fix and its test is at head; failing entries are dropped; none left, or no head, is a draft", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on".
-  - **the fix's test is not copied in**: in `scripts/grade.mjs` replace `if (probe.file && fix) {` with `if (false) {`; fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "history readiness: an entry counts only when its subject names a fix and its test is at head; failing entries are dropped; none left, or no head, is a draft", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on", "mint CLI: fixtures mined from history land in grading/local, never beside the shipped ones".
-  - **the probe keeps NODE_TEST_CONTEXT**: in `scripts/grade.mjs` replace `delete env.NODE_TEST_CONTEXT;` with (nothing); fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "history readiness: an entry counts only when its subject names a fix and its test is at head; failing entries are dropped; none left, or no head, is a draft", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on", "mint CLI: fixtures mined from history land in grading/local, never beside the shipped ones".
+  - **no fails-at-fix check**: in `scripts/grade.mjs` replace `if (!probePasses(repoDir, e.fix_commit, e.probe, null)) problems.push` with `if (false) problems.push`; fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on".
+  - **the fix's test is not copied in**: in `scripts/grade.mjs` replace `if (probe.file && fix) {` with `if (false) {`; fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "history readiness: a fix whose subject names no fix is ready on its test alone", "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on", "mint CLI: fixtures mined from history land in grading/local, never beside the shipped ones".
+  - **the probe keeps NODE_TEST_CONTEXT**: in `scripts/grade.mjs` replace `delete env.NODE_TEST_CONTEXT;` with (nothing); fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "history readiness: a fix whose subject names no fix is ready on its test alone", "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on", "mint CLI: fixtures mined from history land in grading/local, never beside the shipped ones".
   - **a squash merge is no pull request**: in `scripts/grade.mjs` replace `: [m]) prOf.set(c, pr);` with `: []) prOf.set(c, pr);`; fails: "fromHistory: every commit is read; a squash merge is a pull request; a fix in its own pull request is not; a shell test runs in bash; no test, or one new since head, is a draft".
   - **only first-parent commits are read**: in `scripts/grade.mjs` replace `'log', '--no-merges', '--format=%H %ct %P%x09%s', base` with `'log', '--first-parent', '--no-merges', '--format=%H %ct %P%x09%s', base`; fails: "fromHistory: every commit is read; a squash merge is a pull request; a fix in its own pull request is not; a shell test runs in bash; no test, or one new since head, is a draft".
-  - **a root commit is read as a fix**: in `scripts/grade.mjs` replace `if (c.root) continue;` with (nothing); fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "history readiness: an entry counts only when its subject names a fix and its test is at head; failing entries are dropped; none left, or no head, is a draft", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on", "fromHistory: past the window, only a commit whose subject names a fix is read as one", "fromHistory: every commit is read; a squash merge is a pull request; a fix in its own pull request is not; a shell test runs in bash; no test, or one new since head, is a draft", "mint CLI: fixtures mined from history land in grading/local, never beside the shipped ones".
-  - **blame shows root commits**: in `scripts/grade.mjs` replace `'-c', 'blame.showRoot=false',` with (nothing); fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "history readiness: an entry counts only when its subject names a fix and its test is at head; failing entries are dropped; none left, or no head, is a draft", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on", "fromHistory: past the window, only a commit whose subject names a fix is read as one", "mint CLI: fixtures mined from history land in grading/local, never beside the shipped ones".
+  - **a root commit is read as a fix**: in `scripts/grade.mjs` replace `if (c.root) continue;` with (nothing); fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "history readiness: a fix whose subject names no fix is ready on its test alone", "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on", "fromHistory: past the window, only a commit whose subject names a fix is read as one", "fromHistory: every commit is read; a squash merge is a pull request; a fix in its own pull request is not; a shell test runs in bash; no test, or one new since head, is a draft", "mint CLI: fixtures mined from history land in grading/local, never beside the shipped ones".
+  - **blame shows root commits**: in `scripts/grade.mjs` replace `'-c', 'blame.showRoot=false',` with (nothing); fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "history readiness: a fix whose subject names no fix is ready on its test alone", "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on", "fromHistory: past the window, only a commit whose subject names a fix is read as one", "mint CLI: fixtures mined from history land in grading/local, never beside the shipped ones".
   - **a fix in its own pull request counts**: in `scripts/grade.mjs` replace `if (!pr || pr === prOf.get(c.h) || mine.has(pr)) continue;` with `if (!pr || mine.has(pr)) continue;`; fails: "fromHistory: every commit is read; a squash merge is a pull request; a fix in its own pull request is not; a shell test runs in bash; no test, or one new since head, is a draft".
   - **the window is ignored**: in `scripts/grade.mjs` replace `if (named || (c.t > pr.t && c.t - pr.t <= days * 86400)) mine.set(pr, b);` with `if (named || c.t > pr.t) mine.set(pr, b);`; fails: "fromHistory: past the window, only a commit whose subject names a fix is read as one".
   - **mint writes beside the shipped fixtures**: in `scripts/grade.mjs` replace `const out = opt.out ?? localDir();` with `const out = opt.out ?? path.join(home(), 'grading', 'fixtures');`; fails: "mint CLI: fixtures mined from history land in grading/local, never beside the shipped ones".
 
 - [ ] Commit: "Grade: mint fixtures from escapes and from history"; the
   body says a fixture that fails its self-check is kept as a draft and
-  stays out of the table, that a history entry needs a subject naming a
-  fix and a test at head and is dropped without them, and that minted
-  fixtures land in `~/.claude/grading/local/`.
+  stays out of the table, that a history entry needs a test at head that
+  fails there and passes at its fix and is dropped without one, and that
+  minted fixtures land in `~/.claude/grading/local/`.
 
 ### T6: citations and re-asks
 
@@ -2376,7 +2388,7 @@ test('reasks: both ledger forms, dated on or after since', () => {
 });
 ```
 
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 2 failing of 29, these:
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 2 failing of 30, these:
 
 ```
 ✖ citations: an ID counts for the one loaded file defining it; two loaded files sharing it is ambiguous
@@ -2532,7 +2544,7 @@ with
   `Re-asked: <ID>` naming the earlier entry (`/grade term` counts them).
 ```
 
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 29 pass, 0 fail, 0 skipped, of 29.
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 30 pass, 0 fail, 0 skipped, of 30.
 
 - [ ] Mutant runs, one at a time on the full suite with `scripts/guard-oracle.mjs` present, restored after each, under a timeout of 300 s. Each must fail the tests named:
 
@@ -2641,7 +2653,7 @@ test('field CLI: reads COSTS.md, per step and per tag; with only ESCAPES.md, the
 });
 ```
 
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 4 failing of 33, these:
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 4 failing of 34, these:
 
 ```
 ✖ fieldRecall: findings per step and per repo tag without nits, escapes by step words, date and name, unreadable lines listed
@@ -2792,7 +2804,7 @@ with
   section 5 pieces against the pull requests whose body names the branch).
 ```
 
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 33 pass, 0 fail, 0 skipped, of 33.
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 34 pass, 0 fail, 0 skipped, of 34.
 
 - [ ] Mutant runs, one at a time on the full suite with `scripts/guard-oracle.mjs` present, restored after each, under a timeout of 300 s. Each must fail the tests named:
 
@@ -2860,7 +2872,7 @@ test('the callers (/grade, /handoff, /perturb, setup) name only subcommands and 
 });
 ```
 
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 1 failing of 34, these:
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 1 failing of 35, these:
 
 ```
 ✖ the callers (/grade, /handoff, /perturb, setup) name only subcommands and options grade.mjs accepts, each option exactly, and together every subcommand but probes
@@ -2989,7 +3001,7 @@ worth), the uncited examples (retirement candidates for
 `/reflect`, never retired here), and field recall's unread lines.
 ```
 
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 34 pass, 0 fail, 0 skipped, of 34.
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 35 pass, 0 fail, 0 skipped, of 35.
 
 - [ ] Mutant runs, one at a time on the full suite with `scripts/guard-oracle.mjs` present, restored after each, under a timeout of 300 s. Each must fail the tests named:
 
@@ -3257,7 +3269,7 @@ with
 `grading/` (the grader's fixtures) are copied into `~/.claude` by setup;
 ```
 
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 34 pass, 0 fail, 0 skipped, of 34.
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 35 pass, 0 fail, 0 skipped, of 35.
 
 - [ ] Mutant runs, one at a time on the full suite with `scripts/guard-oracle.mjs` present, restored after each, under a timeout of 300 s. Each must fail the tests named:
 
@@ -3290,8 +3302,10 @@ findings already (the leak check drops the repository's name;
 `--from-history` reads every commit and counts a fix only against a
 different, earlier pull request; a history fixture with no test probe
 stays a draft; the `Re-asked:` sentence goes into spec-first, critique
-and `/reflect`; a history entry needs a subject naming a fix and a test
-at head, and failing entries are dropped; run names carry the date;
+and `/reflect`; a history entry needs a test at head that fails there
+and passes at its fix, and failing entries are dropped, its subject
+unread (the owner ruled the subject check out after the second fold);
+run names carry the date;
 `/perturb`'s mining step and first-install setup call the two commands
 that had no caller); those are built as ruled and are not listed here.
 
