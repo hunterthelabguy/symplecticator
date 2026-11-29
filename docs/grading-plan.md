@@ -1,36 +1,42 @@
 # Grading function implementation plan
 
 **Goal:** a grader that scores each step of the pipeline against ground
-truth someone can check (replayed real escapes, git and GitHub, the
-escapes log), ships to adopters, and is read each term beside `COSTS.md`.
+truth someone can check (replayed real escapes, git and GitHub), ships to
+adopters, and is read each term beside the cost log's field recall.
 **Architecture:** one node script, `scripts/grade.mjs` (no dependencies,
 one subcommand per check), appends one JSON row per result to
 `~/.claude/grades.jsonl` and prints the term's table. A fixture is a
 repository at a commit plus a key of the faults known to be there: three
 ship under `grading/fixtures/` (this repository's PR 13, replayed), and
-more are minted under `~/.claude/grading/local/` from logged escapes and
-from history. A user-only command, `/grade` (`commands/grade.md`), runs a
-step on a fixture in an ordinary session, so the config graded is the
-config in use; `/handoff` gains a block check and minting, `/perturb`'s
-mining step logs its row, and first-install setup offers fixtures mined
-from history.
+more are minted under `~/.claude/grading/local/` from escape records and
+from history; one mined from history is held until a person approves it.
+Field recall is a Recall column of `scripts/costs.mjs table`, which
+already counts findings and escapes per step. A user-only command,
+`/grade` (`commands/grade.md`), runs a step on a fixture in an ordinary
+session, so the config graded is the config in use; `/handoff` gains a
+block check and minting, `/perturb`'s mining step logs its row, and
+first-install setup offers fixtures mined from history.
 **Spec:** `~/.claude/specs/grading.md` (the owner's private copy). This
 plan carries everything a task needs; the spec decides where they differ,
-except where a choice below (the owner's review list) says otherwise.
-**Verify:** `bash scripts/ground-truth.test.sh && bash scripts/build-stop-gate.test.sh && node --test scripts/ledger.test.mjs && bash scripts/commit-scan.test.sh && node --test scripts/perturb-guard.test.mjs && bash scripts/perturb-hook.test.sh && node --test scripts/guard-oracle.test.mjs && node --test scripts/grade.test.mjs`
+except where a choice below (the owner's review list) or a ruling says
+otherwise.
+**Verify:** `bash scripts/ground-truth.test.sh && bash scripts/build-stop-gate.test.sh && node --test scripts/ledger.test.mjs && bash scripts/commit-scan.test.sh && node --test scripts/perturb-guard.test.mjs && bash scripts/perturb-hook.test.sh && node --test scripts/guard-oracle.test.mjs && node --test scripts/costs.test.mjs && node --test scripts/grade.test.mjs && node --test audit/self-audit.test.mjs && node audit/self-audit.mjs`
+(the last must print no FAIL line)
 
 This plan file lives on its pull request's branch and leaves the
 repository by a docs pull request after merge (see "After merge").
 
 How it was built: every code block below was written and run in a scratch
-tree of main at 602e517 on Windows 11 (Git Bash, node 24.14.1, git 2.54).
+tree of main at 5399806 on Windows 11 (Git Bash, node 24.14.1, git 2.54).
 A script then applied the tasks in order, exactly as written here, to a
 fresh export of main at that commit, ran each task's red and green steps
-and each named mutant alone on the full suite, and checked that the files
-it ended with are, byte for byte, the tested files. The oracle
-(`scripts/guard-oracle.mjs`, pull request 16) is on main, so no test
-skips. Every expected output quoted below is copied from those runs.
-After the mutant runs the full suite ran 35 pass, 0 fail, 0 skipped, of 35.
+(the grade suite, and in T7 the costs suite too), ran
+`node audit/self-audit.mjs` at the base and after every task (no FAIL line
+at any of them), ran each named mutant alone on the full suite of its
+file, and checked that the files it ended with are, byte for byte, the
+tested files. The oracle (`scripts/guard-oracle.mjs`) is on main, so no
+test skips. Every expected output quoted below is copied from those runs.
+After the mutant runs the full grade suite ran 40 pass, 0 fail, 0 skipped, of 40.
 
 This version folds the plan's first two executing critiques, each of
 which applied every task as written and probed what the drafter's runs
@@ -48,6 +54,29 @@ the table; and no caller for `grade.mjs perturb` or `mint --from-history`.
 Its fold gave the history miner a subject check, which readied none of
 this repository's fixes; the owner ruled it out, so a history entry now
 needs only a test that fails at head and passes at its fix.
+
+This version also folds the third and last executing critique, run on
+the plan at 71a9be3, and the owner's three rulings on it (2026-11-28).
+Main had moved: pull request 20 replaced the free-text `COSTS.md` with
+`COSTS.jsonl` records written by `scripts/costs.mjs`, so the plan is
+rebuilt on main at 5399806. The rulings: field recall is a Recall column
+of `costs.mjs table`, and the grader's own reader of the escapes log is
+gone (every step that read `COSTS.md` reads the records through
+`costs.mjs`); a fixture mined from history is held until a person
+approves it, because on a second machine the miner readied a feature
+whose test failed at its head; and the failure classes the oracle shows
+each head's guard letting through, which no key named, join the keys, as
+spec 4 asks. The critique's other findings are fixed here: the handoff
+check called true blocks false on real `ground-truth.sh` output (another
+repo's main, a branch named after "onto", "neither ... nor", what waits
+"before it is merged", a branch with claims but no sha, a header that
+runs onto a second line); the history miner crashed on a path with a
+space and found nothing under some git settings; two batches of runs on
+one day shared run names; and seven minors, among them a fenced
+reproduction read as several findings, a leak found inside a longer hex
+run, a dotfiles repository's commit stamped as the config's, and 23
+mutants of the critique's own that every test let live, each now killed
+by a test or its code cut.
 
 ## Global constraints
 
@@ -74,27 +103,30 @@ needs only a test that fails at head and passes at its fix.
   `class`, `match` (a regex, matched case-folded), `locator` (`file` and
   `lines`; `[0, 0]` is the whole file), optional `source`, `probe` and
   `fix_commit`), and, written by the script, `history`, `status` (`ready`
-  or `draft`) and `self_check`.
+  or `draft`), `self_check`, `dropped`, and for one mined from history
+  `review` (`pending` until `approve` makes it `approved <date>`; `score`
+  refuses a pending one).
 - Where fixtures live: shipped ones in `grading/fixtures/<id>/`, which
   setup copies to `~/.claude/grading/fixtures/` and replaces on update;
   minted ones, and the copy `score` writes when a run grows a fixture's
   key, in `~/.claude/grading/local/<id>/`, which nothing ships or
   replaces. `/grade` reads `local/<id>/` where it exists, else
   `fixtures/<id>/`.
-- Row (one JSON line in `grades.jsonl`): `date`, `config` (the
-  `~/.claude` commit, or `unversioned`), `kind` (`fixture`, `handoff`,
-  `coldstart`, `perturb`, `cite`, `reasks`, `field`) and that kind's
-  counts; a `fixture` row adds `step`, `fixture`, `head`, `run` (named
-  `<fixture id>-<date>-<n>` by `/grade`, so no two terms share a name), `model`,
+- Row (one JSON line in `grades.jsonl`): `date`, `config` (the commit of
+  `~/.claude` where it is a repository's top level, else `unversioned`),
+  `kind` (`fixture`, `handoff`, `coldstart`, `perturb`, `cite`, `reasks`)
+  and that kind's counts; a `fixture` row adds `step`, `fixture`, `head`,
+  `run` (named `<fixture id>-<date>-<n>` by `grade.mjs runs`, n past any
+  that date already scored, so no two terms or batches share a name), `model`,
   `tokens`, `held_out`, `without`, `leak_flags`, `key_size`, `hits`,
   `findings`, `severe_unmatched`, `false_alarms`, `new_faults`,
   `unadjudicated`, `minor_unmatched` and `settled` (the verdict that
   settled each unmatched severe finding, with `by`: `guard` or
-  `adjudicator`); a `field` row adds `steps`, `tags`, `unread` and
-  `escapes_alone`.
+  `adjudicator`).
 - A finding is a paragraph or list item of a report; its severity is its
   own leading label (after any list marker), else its heading's, else
-  major; nothing under a heading that starts "Notes" is a finding.
+  major; nothing under a heading that starts "Notes" is a finding; a
+  fenced block belongs to the finding it follows, even after a blank line.
 - The guard probes use `scripts/guard-oracle.mjs`. Where it is not beside
   `grade.mjs`, the three tests that need it skip by name, and `score`
   runs no probe; `score --oracle` naming a file that is not there is
@@ -104,28 +136,33 @@ needs only a test that fails at head and passes at its fix.
 
 | File | Job |
 |---|---|
-| `scripts/grade.mjs` (create) | The grader: rows, fixtures, findings, scoring, leaks, the table (T1); the guard probe (T2); the shipped fixtures' own check (T3); the handoff check (T4); minting (T5); citations and re-asks (T6); field recall and perturb rows (T7). |
+| `scripts/grade.mjs` (create) | The grader: rows, run names, fixtures, findings, scoring, leaks, the table (T1); the guard probe (T2); the shipped fixtures' own check (T3); the handoff check (T4); minting and approval (T5); citations and re-asks (T6); perturb rows (T7). |
 | `scripts/grade.test.mjs` (create) | Its suite, one block per task; every test is the only one failing at least one named mutant (the mutant steps list each mutant's failing tests). |
+| `scripts/costs.mjs`, `scripts/costs.test.mjs` (modify) | The table's Recall column, field recall, and its test (T7). |
 | `grading/fixtures/pr13-round{1,4,8}/fixture.json` (create) | The reference fixtures (T3). |
 | `commands/grade.md` (create) | `/grade`, the runner (T8). |
-| `commands/handoff.md` (modify) | The block check before emitting (T4); minting after reflect (T5). |
-| `commands/reflect.md` (modify) | Escapes also go to `ESCAPES.md`, naming the commits (T5); the `Re-asked:` line (T6). |
-| `skills/spec-first/SKILL.md`, `skills/critique/SKILL.md` (modify) | The `Re-asked:` line where each writes ledger entries (T6). |
+| `commands/handoff.md` (modify) | The block check before emitting (T4); minting from escape records after reflect (T5). |
+| `commands/reflect.md`, `skills/spec-first/SKILL.md`, `skills/critique/SKILL.md` (modify) | The `Re-asked:` line where each writes ledger entries (T6). |
 | `skills/perturb/SKILL.md` (modify) | The mining step logs the branch's row with `grade.mjs perturb` (T7). |
-| `.github/workflows/test.yml`, `CLAUDE.md`, `README.md` caption (modify) | The suite joins verify and CI (T1). |
-| `.claude/skills/setup-config/SKILL.md`, `README.md`, `templates/charter.template.md`, `templates/addendum.template.md` (modify) | Setup installs, updates and tests the grader and offers fixtures from history once; the docs name it (T9). |
+| `.github/workflows/test.yml`, `CLAUDE.md`, `README.md` caption, setup's step 10 (modify) | The suite joins verify, CI and setup's checks (T1). |
+| `.claude/skills/setup-config/SKILL.md` update mode's move-together rule, step 10's history offer (modify) | `/grade` and `grading/` move with the scripts; setup offers fixtures from history once (T8, where the caller test first reads them). |
+| `.claude/skills/setup-config/SKILL.md`, `README.md`, `templates/charter.template.md`, `templates/addendum.template.md` (modify) | Setup installs and updates the grader and offers fixtures from history once; the docs name it (T9). |
 
 T1 to T8 each edit `scripts/grade.mjs` or its suite, so they run one
 after another; none can run beside another without a merge conflict in
-those two files. T9 edits only setup and docs, `README.md` among them,
-which T1 also edits; it runs last.
+those two files. T9 edits only setup and docs, `README.md` and setup
+among them, which T1 and T8 also edit; it runs last. Setup's step 10
+gains the grade suite in T1 and its move-together rule gains
+`commands/grade.md` in T8, not in T9, because `node audit/self-audit.mjs`
+checks both and must pass after every task.
 
 ## Preflight (by hand, before `/build`; not a precondition)
 
-1. Rebase onto main if it has moved past 602e517. Where an old text in
-   T1, T6 or T9 no longer matches, re-read the file and make the same
-   change to what is there, counting suites from the base (the caption's
-   count is the base's plus one).
+1. Rebase onto main if it has moved past 5399806. Where an old text in
+   T1, T5, T6, T7, T8 or T9 no longer matches, re-read the file and make
+   the same change to what is there, counting suites from the base (the
+   caption's count is the base's plus one), then run
+   `node audit/self-audit.mjs`.
 2. Whether a subagent spawned from an ordinary session sees the user
    `CLAUDE.md` (the charter): spawn one and ask it to quote the first line
    of its user instructions. If it does not, `/grade`'s brief (T8, step 3)
@@ -136,11 +173,12 @@ which T1 also edits; it runs last.
 **Depends on:** none
 **Files:** create `scripts/grade.mjs`, `scripts/grade.test.mjs`; modify
 `.github/workflows/test.yml`, `CLAUDE.md` (Verify bullet), `README.md`
-(badge caption)
+(badge caption), `.claude/skills/setup-config/SKILL.md` (step 10)
 **Seams:** `checkFixture`, `readFixture`, `parseFindings`, `score`,
-`growKey`, `leaks`, `table`, `readRows`, `appendRow`; the CLI
-`score`, `leaks` and `table`
+`growKey`, `leaks`, `table`, `readRows`, `appendRow`, `configCommit`,
+`runNames`; the CLI `score`, `runs`, `leaks` and `table`
 **Interfaces:** produces `GradeError`, `home()`, `today()`, `localDir()`,
+`configCommit(dir?)`, `runNames(id, count?, dir?)`,
 `appendRow(row, dir?)`, `readRows(dir?)`, `checkFixture(f, where?)`,
 `readFixture(file)`, `STEPS`, `parseFindings(report) -> [{text, severity}]`,
 `score(fixture, report, verdicts?, run?) -> {key_size, hits, findings, severe_unmatched, false_alarms, new_faults, unadjudicated, minor_unmatched}`,
@@ -154,19 +192,26 @@ A run scored again (the runner scores once, then again with the
 adjudicator's verdicts, under the same `--run`) is scored on the key it
 read: entries the run itself grew are left out, and the verdicts its last
 row settled are kept, so the second row differs from the first only by
-what the adjudicator settled. The rescore reads the last row of the same
-fixture and run name; `/grade` names a run `<id>-<date>-<n>` (the local
-date), so a run in a later term finds no row of an earlier one. `leaks`
-looks for a later commit (by its first 7 characters) and a held-out
-example's heading, as written or as a transcript line's JSON escapes it,
-never the repository's name: the fixture's own diff shows it (README's
-badge line), and a fetch or clone that reads past `head` names a later
-commit. The table has a line per fixture and per `--without` arm, so an
-ablation arm reads beside its fixture's plain line, not pooled into it.
+what the adjudicator settled, and a new verdict from the adjudicator wins
+over one the last row settled. The rescore reads the last row of the
+same fixture and run name. `runs` names a fixture's runs
+`<id>-<date>-<n>` (the local date) with n past the highest any row of
+that fixture already used that date, so neither a later term nor a second
+batch the same day reads another run's rows. `leaks` looks for a later
+commit (its first 7 characters or more, as a hex run of its own: inside a
+longer run that is not that commit, a hash or a blob id, it names
+nothing) and a held-out example's heading, as written or as a transcript
+line's JSON escapes it, never the repository's name: the fixture's own
+diff shows it (README's badge line), and a fetch or clone that reads past
+`head` names a later commit. The table has a line per fixture and per
+`--without` arm, so an ablation arm reads beside its fixture's plain
+line, not pooled into it. A row's `config` is the commit of `~/.claude`
+only where `~/.claude` is a repository's top level: a dotfiles
+repository at `~` holds the folder, but its commit is not the config's.
 
 - [ ] Write the failing tests at the named seams. Create `scripts/grade.test.mjs`:
 
-```js
+````js
 // grade.test.mjs: prove grade.mjs can fail. Every fixture, report and ledger here is written for the test.
 // Usage: node --test scripts/grade.test.mjs
 
@@ -241,6 +286,35 @@ test('findings: a paragraph or list item each; labels from the paragraph, then i
   assert.deepEqual(G.parseFindings('## Blockers\n\nCI never ran.\r\n'), [{ text: 'CI never ran.', severity: 'blocker' }]);
 });
 
+test('findings: a fenced reproduction stays in its finding, after a blank line too; a comment or a blank line in it starts nothing', () => {
+  const report = ['## Minor', '', 'Minor: the cleanup leaks a folder:', '', '```bash', '# Notes: run from the config folder', '', 'ls /tmp', '```', '',
+    '~~~', '## Major', '~~~', '', 'Minor: the last one.'].join('\n');
+  assert.deepEqual(G.parseFindings(report), [
+    { text: 'Minor: the cleanup leaks a folder: ```bash # Notes: run from the config folder ls /tmp ``` ~~~ ## Major ~~~', severity: 'minor' },
+    { text: 'Minor: the last one.', severity: 'minor' },
+  ]);
+  assert.deepEqual(G.parseFindings('## Minor\n\nMinor: a\n\n## Major\n\n```\nrm x\n```\n'), [{ text: 'Minor: a', severity: 'minor' }, { text: '``` rm x ```', severity: 'major' }]);
+});
+
+test('configCommit: the commit of a repository whose top level is the config folder; a folder inside another repository is unversioned', (t) => {
+  const dir = tmp(t);
+  gitIn(dir, 'init', '-q');
+  fs.mkdirSync(path.join(dir, '.claude'));
+  put(path.join(dir, '.claude'), 'CLAUDE.md', 'x\n');
+  gitIn(dir, 'add', '-A'); gitIn(dir, 'commit', '-qm', 'dotfiles');
+  assert.equal(G.configCommit(path.join(dir, '.claude')), 'unversioned');
+  assert.equal(G.configCommit(dir), gitIn(dir, 'rev-parse', '--short', 'HEAD'));
+});
+
+test('runNames: today\'s date and n past the highest that fixture used today, so a second batch never reuses a name', (t) => {
+  const h = tmp(t);
+  const row = (fixture, run) => JSON.stringify({ kind: 'fixture', fixture, run });
+  fs.writeFileSync(path.join(h, 'grades.jsonl'), [row('fx', 'fx-2030-01-02-1'), row('fx', 'fx-2030-01-02-3'), row('fx', 'fx-2030-01-01-7'), row('other', 'fx-2030-01-02-9'), ''].join('\n'));
+  assert.deepEqual(G.runNames('fx', 2, h), ['fx-2030-01-02-4', 'fx-2030-01-02-5']);
+  assert.deepEqual(G.runNames('new', 1, h), ['new-2030-01-02-1']);
+  assert.equal(cli(h, 'runs', 'fx', '--count', '2').stdout, 'fx-2030-01-02-4\nfx-2030-01-02-5\n');
+});
+
 test('score: hits by regex, case-folded, at any severity; unmatched severe findings settled by verdicts; unmatched minors counted only', () => {
   const report = '## Major\n\n- `NOHUP cd x; rm y` passes\n- a made-up problem\n- another one\n\n## Minor\n\n- style\n- `cd a || exit` too\n';
   const r = G.score(fixture(), report, [{ text: '- a made-up problem', verdict: 'not-reproduced' }]);
@@ -275,6 +349,10 @@ test('leaks: a later commit, a held-out heading, as written or JSON-escaped; the
     ['later commit 1234567', 'held-out example skills/build/clearing-review-examples.md#C9']);
   assert.deepEqual(G.leaks(JSON.stringify({ text: 'C8. A "quoted" fix' }), f, opts), ['held-out example skills/build/clearing-review-examples.md#C8']);
   assert.deepEqual(G.leaks('reviewed abc1234 against def5678; the README badge names github.com/o/r', f, opts), []);
+  // Inside a longer hex run that is not the commit (a hash, a blob id), the seven characters name nothing; the
+  // whole sha, or more of it than seven, still does.
+  assert.deepEqual(G.leaks('blob ff1234567aaaa and 01234567aaaa', f, opts), []);
+  assert.deepEqual(G.leaks('checked out 1234567aaaa', f, opts), ['later commit 1234567']);
 });
 
 test('score CLI: a row per run; a grown key goes to grading/local; a rescore keeps its verdicts, not its growth; refusals write nothing', (t) => {
@@ -335,6 +413,10 @@ test('score CLI: a rescore reads the last row of its own fixture and run; a run 
   assert.equal(later.status, 0, later.stderr);
   const next = G.readRows(h).at(-1);
   assert.deepEqual([next.date, next.settled, next.unadjudicated], ['2030-01-03', [], 1]);
+  // The adjudicator's new verdict beats the one the run's last row settled.
+  const ver = put(h, 'v.json', JSON.stringify([{ text: found, verdict: 'reproduced' }]));
+  assert.equal(cli(h, 'score', fx, rep, '--run', 'fx-2030-01-02-1', '--verdicts', ver).status, 0);
+  assert.deepEqual(G.readRows(h).at(-1).new_faults, [found]);
 });
 
 test('today: the local date, not UTC\'s, unless GRADE_TODAY fixes it', (t) => {
@@ -351,7 +433,7 @@ test('today: the local date, not UTC\'s, unless GRADE_TODAY fixes it', (t) => {
   process.env.GRADE_TODAY = '2030-01-02';
   assert.equal(G.today(), '2030-01-02');
 });
-```
+````
 
 - [ ] Run `node --test scripts/grade.test.mjs`; expected: 1 failing of 1, these:
 
@@ -361,18 +443,18 @@ test('today: the local date, not UTC\'s, unless GRADE_TODAY fixes it', (t) => {
 
 - [ ] Create `scripts/grade.mjs`:
 
-```js
+````js
 #!/usr/bin/env node
 // grade.mjs: score the Symplecticator's steps against ground truth someone can check.
 //
 // A fixture is a repository at a commit where faults are known (its key); a run is one step's report on that
 // fixture. This script scores a run against the key, checks a /handoff block against ground truth, mints
-// fixtures from escapes and from history, counts example citations and ledger re-asks, computes field recall
-// from COSTS.md, greps a run's transcript for leaks, and prints the term's table. Every score is one JSON line
-// appended to grades.jsonl. Nothing here calls a model: where a finding needs judgement, the runner
+// fixtures from escapes and from history, counts example citations and ledger re-asks, greps a run's transcript
+// for leaks, and prints the term's table (field recall is costs.mjs's table, beside it). Every score is one JSON
+// line appended to grades.jsonl. Nothing here calls a model: where a finding needs judgement, the runner
 // (commands/grade.md) asks an adjudicator and hands its verdicts back with --verdicts.
 //
-// Usage: node grade.mjs <score|leaks|probes|handoff|mint|cite|reasks|field|perturb|table> [args]  (see usage below)
+// Usage: node grade.mjs <score|run-names|leaks|probes|handoff|mint|approve|cite|reasks|perturb|table> [args]  (see usage below)
 // Exit 0 = done; 1 = the check found something (a contradiction, a leak, a draft fixture); 2 = refused or unusable
 // input, nothing written. GRADE_HOME (default ~/.claude) holds grades.jsonl and grading/; GRADE_TODAY fixes the
 // date, else the local date is used. Shipped fixtures sit in grading/fixtures/ (setup replaces them on update); minted fixtures, and a copy of
@@ -400,10 +482,12 @@ const readJson = (file) => {
 
 // ---- rows
 
-// The commit of the config graded, so a term's rows can be read against what changed.
+// The commit of the config graded, so a term's rows can be read against what changed. Only a repository whose top
+// level is the config folder counts: a dotfiles repository at ~ holds ~/.claude, but its commit is not the config's.
 export function configCommit(dir = home()) {
-  const r = spawnSync('git', ['-C', dir, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' });
-  return r.status === 0 ? r.stdout.trim() : 'unversioned';
+  const r = spawnSync('git', ['-C', dir, 'rev-parse', '--show-prefix', '--short', 'HEAD'], { encoding: 'utf8' });
+  const [prefix, sha] = r.status === 0 ? r.stdout.split('\n') : [];
+  return prefix === '' && sha ? sha.trim() : 'unversioned';
 }
 export function appendRow(row, dir = home()) {
   const full = { date: today(), config: configCommit(dir), ...row };
@@ -417,6 +501,15 @@ export function readRows(dir = home()) {
   return read(file).split('\n').filter((l) => l.trim()).map((l, i) => {
     try { return JSON.parse(l); } catch { throw new GradeError(`grades.jsonl line ${i + 1} is not JSON`); }
   });
+}
+// The next count run names for a fixture, "<id>-<date>-<n>" with today's date and n past the highest that date
+// already used, so a second batch the same day never reuses a name (and reads the first batch's rows).
+export function runNames(id, count = 1, dir = home()) {
+  const stem = `${id}-${today()}-`;
+  const used = readRows(dir).filter((r) => r.kind === 'fixture' && r.fixture === id && typeof r.run === 'string' && r.run.startsWith(stem))
+    .map((r) => Number(r.run.slice(stem.length))).filter(Number.isInteger);
+  const top = Math.max(0, ...used);
+  return Array.from({ length: count }, (_, i) => `${stem}${top + i + 1}`);
 }
 
 // ---- fixtures
@@ -455,23 +548,37 @@ const labelOf = (text) => {
 };
 // A finding is a paragraph or list item of the report. A heading that names a severity labels what follows it;
 // everything under a heading that starts with "Notes" is not a finding (the runner's brief puts non-findings
-// there). A paragraph's own leading label wins; a finding with no label counts as major.
+// there). A paragraph's own leading label wins; a finding with no label counts as major. A fenced block (``` or
+// ~~~) belongs to the finding it sits in: a "# comment" or a blank line inside it starts nothing.
 export function parseFindings(report) {
   const out = [];
   let heading = null;
   let notes = false;
+  let fence = null;
   let block = [];
+  let after = -1;
   const flush = () => {
     const text = block.join(' ').trim();
     block = [];
     if (!text || notes) return;
     out.push({ text, severity: labelOf(text) ?? heading ?? 'major' });
+    after = out.length;
   };
   for (const raw of report.split(/\r?\n/)) {
     const line = raw.trim();
+    const f = /^(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence !== null || f) {
+      // A fence after a blank line still belongs to the finding before it, unless a heading came between.
+      if (fence === null && !block.length && out.length && after === out.length) block.push(out.pop().text);
+      if (fence === null) fence = f;
+      else if (f && f[0] === fence[0] && f.length >= fence.length) fence = null;
+      if (line) block.push(line);
+      continue;
+    }
     const h = /^#{1,6}\s+(.*)$/.exec(line);
     if (h) {
       flush();
+      after = -1;
       notes = /^notes\b/i.test(h[1]);
       heading = labelOf(h[1]);
       continue;
@@ -533,13 +640,18 @@ export function growKey(fixture, verdicts, run) {
 
 // ---- leaks
 
-// A run leaks when its transcript names a commit after the fixture's head (by its first 7 characters; a shorter
-// line in the later list names no commit), or the heading of an example the fixture holds out (the brief strips
-// it, so the run read it), as written or as JSON escapes it in a transcript line. The repository's own name is no
-// leak: the fixture's diff shows it, and a fetch or clone that reads past head names a later commit.
+// A run leaks when its transcript names a commit after the fixture's head (its first 7 characters or more, as a hex
+// run of its own, never inside a longer run that is not that commit; a shorter line in the later list names no
+// commit), or the heading of an example the fixture holds out (the brief strips it, so the run read it), as
+// written or as JSON escapes it in a transcript line. The repository's own name is no leak: the fixture's diff
+// shows it, and a fetch or clone that reads past head names a later commit.
 export function leaks(transcript, fixture, { later = [], examplesRoot = null } = {}) {
   const found = [];
-  for (const sha of later) if (sha.length >= 7 && transcript.includes(sha.slice(0, 7))) found.push(`later commit ${sha.slice(0, 7)}`);
+  const hexRuns = transcript.toLowerCase().match(/[0-9a-f]{7,}/g) ?? [];
+  for (const sha of later) {
+    const s = sha.toLowerCase();
+    if (hexRuns.some((r) => s.startsWith(r))) found.push(`later commit ${sha.slice(0, 7)}`);
+  }
   for (const h of fixture.held_out) {
     const [file, id] = h.split('#');
     if (!examplesRoot || !id) continue;
@@ -576,7 +688,7 @@ export function table(rows, since = '0000-00-00') {
     const [id, without] = a.split('\n');
     lines.push(`| ${all[0].step} ${id}${without ? ` without ${without}` : ''} | ${all.length} | ${fmt(mean(clean.map((r) => r.hits.length / r.key_size)))} | ${fmt(mean(clean.map((r) => r.false_alarms)))} | ${clean.reduce((a, r) => a + r.new_faults.length, 0)} | ${clean.reduce((a, r) => a + r.unadjudicated, 0)} | ${all.length - clean.length} | ${fmt(median(all.filter((r) => typeof r.tokens === 'number').map((r) => r.tokens)), 0)} |`);
   }
-  for (const kind of ['handoff', 'coldstart', 'perturb', 'cite', 'reasks', 'field']) {
+  for (const kind of ['handoff', 'coldstart', 'perturb', 'cite', 'reasks']) {
     const all = inTerm.filter((r) => r.kind === kind);
     if (!all.length) continue;
     const summary = {
@@ -585,7 +697,6 @@ export function table(rows, since = '0000-00-00') {
       perturb: () => `${all.reduce((a, r) => a + r.merged, 0)} merged, ${all.reduce((a, r) => a + r.closed, 0)} closed, ${all.reduce((a, r) => a + r.unmined, 0)} unmined of ${all.reduce((a, r) => a + r.pieces, 0)} pieces`,
       cite: () => `${all.at(-1).uncited.length} examples uncited`,
       reasks: () => `${all.at(-1).count} re-asks`,
-      field: () => Object.entries(all.at(-1).steps).map(([k, v]) => `${k} ${fmt(v.recall)}`).join(', '),
     }[kind]();
     lines.push(`| ${kind} | ${all.length} | ${summary} | | | | | |`);
   }
@@ -597,6 +708,7 @@ export function table(rows, since = '0000-00-00') {
 const USAGE = `usage:
   grade.mjs score <fixture.json> <report> [--verdicts <file>]
                   [--model <m>] [--tokens <n>] [--without <file#ID>]... [--leak-flags <n>] [--run <name>]
+  grade.mjs runs <fixture id> [--count <n>]
   grade.mjs leaks <transcript> <fixture.json> [--later <file of shas>] [--examples-root <dir>]
   grade.mjs table [--since <date>]`;
 
@@ -647,6 +759,12 @@ const commands = {
     console.log(JSON.stringify(row));
     return 0;
   },
+  runs(argv) {
+    const { pos, opt } = parseArgs(argv, { count: 1 });
+    if (pos.length !== 1) throw new GradeError(USAGE);
+    for (const name of runNames(pos[0], Number(opt.count ?? 1))) console.log(name);
+    return 0;
+  },
   leaks(argv) {
     const { pos, opt } = parseArgs(argv, { later: 1, 'examples-root': 1 });
     if (pos.length !== 2) throw new GradeError(USAGE);
@@ -677,68 +795,56 @@ export async function main(argv) {
 if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
   main(process.argv.slice(2)).then((code) => { process.exitCode = code; });
 }
-```
+````
 
 - [ ] In `.github/workflows/test.yml`, replace
 
 ```yaml
-# A Windows job runs the two guard suites alone (node, and Git Bash for the oracle).
+# A Windows job runs the two guard suites and the costs suite alone (node, and Git Bash for the oracle).
 ```
 
 with
 
 ```yaml
-# A Windows job runs the two guard suites and the grade suite (node, with Git Bash and git for the oracle and
-# the grader).
+# A Windows job runs the two guard suites, the costs suite and the grade suite (node, with Git Bash and git for
+# the oracle and the grader).
 ```
 
 - [ ] In `.github/workflows/test.yml`, replace
 
 ```yaml
-      # The guard against the bash it models: generated commands, run in a throwaway home.
-      - if: ${{ !cancelled() }}
-        run: node --test scripts/guard-oracle.test.mjs
+        run: node --test scripts/costs.test.mjs
+      # What the prose says about this repository against its files.
 ```
 
 with
 
 ```yaml
-      # The guard against the bash it models: generated commands, run in a throwaway home.
-      - if: ${{ !cancelled() }}
-        run: node --test scripts/guard-oracle.test.mjs
+        run: node --test scripts/costs.test.mjs
       - if: ${{ !cancelled() }}
         run: node --test scripts/grade.test.mjs
+      # What the prose says about this repository against its files.
 ```
 
 - [ ] In `.github/workflows/test.yml`, replace
 
 ```yaml
-    # The two guard suites alone on Windows, where the guard's drive-letter, /c/, mount and case-folding paths
-    # run, the second against Git Bash itself. The other bash suites stay on Linux and macOS.
+    # The two guard suites and the costs suite alone on Windows, where the guard's drive-letter, /c/, mount and
+    # case-folding paths run, the second against Git Bash itself, and where the costs script's lock directory
+    # and append behave differently. The other bash suites stay on Linux and macOS.
 ```
 
 with
 
 ```yaml
-    # The two guard suites and the grade suite on Windows, where the guard's drive-letter, /c/, mount and
-    # case-folding paths run, the oracle and the grader against Git Bash itself. The other bash suites stay on
-    # Linux and macOS.
+    # The two guard suites, the costs suite and the grade suite on Windows, where the guard's drive-letter, /c/,
+    # mount and case-folding paths run, the oracle and the grader against Git Bash itself, and where the costs
+    # script's lock directory and append behave differently. The other bash suites stay on Linux and macOS.
 ```
 
-- [ ] In `.github/workflows/test.yml`, replace
+- [ ] Append to `.github/workflows/test.yml`:
 
 ```yaml
-      - run: node --test scripts/perturb-guard.test.mjs
-      - if: ${{ !cancelled() }}
-        run: node --test scripts/guard-oracle.test.mjs
-```
-
-with
-
-```yaml
-      - run: node --test scripts/perturb-guard.test.mjs
-      - if: ${{ !cancelled() }}
-        run: node --test scripts/guard-oracle.test.mjs
       - if: ${{ !cancelled() }}
         run: node --test scripts/grade.test.mjs
 ```
@@ -746,38 +852,66 @@ with
 - [ ] In `CLAUDE.md`, replace
 
 ```md
-  `bash scripts/perturb-hook.test.sh` and
-  `node --test scripts/guard-oracle.test.mjs` (the guard against real
-  bash), all green. CI runs all seven on Linux and macOS, and the two
-  guard suites (`node --test`) alone on Windows.
+  bash), `node --test scripts/costs.test.mjs` and
+  `node --test audit/self-audit.test.mjs`, all green, then
+  `node audit/self-audit.mjs` with no FAIL line (it checks what the
+  prose says about this repository against its files). CI runs all nine
+  on Linux and macOS with the audit, and the two guard suites and the
+  costs suite (`node --test`) alone on Windows.
 ```
 
 with
 
 ```md
-  `bash scripts/perturb-hook.test.sh`,
-  `node --test scripts/guard-oracle.test.mjs` (the guard against real
-  bash) and `node --test scripts/grade.test.mjs`, all green. CI runs all
-  eight on Linux and macOS, and the two guard suites and the grade suite
-  (`node --test`) on Windows.
+  bash), `node --test scripts/costs.test.mjs`,
+  `node --test scripts/grade.test.mjs` and
+  `node --test audit/self-audit.test.mjs`, all green, then
+  `node audit/self-audit.mjs` with no FAIL line (it checks what the
+  prose says about this repository against its files). CI runs all ten
+  on Linux and macOS with the audit, and the two guard suites, the costs
+  suite and the grade suite (`node --test`) on Windows.
 ```
 
 - [ ] In `README.md`, replace
 
 ```md
-(the scripts' seven test suites on Ubuntu and macOS, and the two guard
-suites also on Windows; the skills themselves are prose and have no tests)
+(the scripts' eight test suites on Ubuntu and macOS, and the two guard
+suites and the costs suite also on Windows; the skills are prose, and an
+audit checks what they name against the files, not what they ask for)
 ```
 
 with
 
 ```md
-(the scripts' eight test suites on Ubuntu and macOS, and the two guard
-suites and the grade suite also on Windows; the skills themselves are prose
-and have no tests)
+(the scripts' nine test suites on Ubuntu and macOS, and the two guard
+suites, the costs suite and the grade suite also on Windows; the skills are
+prose, and an audit checks what they name against the files, not what they
+ask for)
 ```
 
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 9 pass, 0 fail, 0 skipped, of 9.
+- [ ] In `.claude/skills/setup-config/SKILL.md`, replace
+
+```md
+
+A running session does not reload skills. Ask the adopter to open a new
+```
+
+with
+
+```md
+- **The grader works on this machine:** with Node,
+  `node --test ~/.claude/scripts/grade.test.mjs` must pass every test. Its
+  probe tests run generated commands in real bash through
+  `guard-oracle.mjs`, and its minting tests run git, so on Windows run it
+  from Git Bash, in the background with the guard suites. Report any
+  failure as it is. Without Node the grader is unavailable; say so.
+
+A running session does not reload skills. Ask the adopter to open a new
+```
+
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 12 pass, 0 fail, 0 skipped, of 12.
+
+- [ ] Run `node audit/self-audit.mjs`; expected: no FAIL line.
 
 - [ ] Mutant runs, one at a time on the full suite with `scripts/guard-oracle.mjs` present, restored after each, under a timeout of 300 s. Each must fail the tests named:
 
@@ -796,7 +930,6 @@ and have no tests)
   - **a grown key overwrites the fixture read**: in `scripts/grade.mjs` replace `fs.writeFileSync(path.join(dir, 'fixture.json'), JSON.stringify(grown` with `fs.writeFileSync(pos[0], JSON.stringify(grown`; fails: "score CLI: a row per run; a grown key goes to grading/local; a rescore keeps its verdicts, not its growth; refusals write nothing".
   - **a held-out leak goes unseen**: in `scripts/grade.mjs` replace `if (head && [head, JSON.stringify` with `if (false && [head, JSON.stringify`; fails: "leaks: a later commit, a held-out heading, as written or JSON-escaped; the repository's own name, a short line and a clean transcript have none".
   - **a JSON-escaped heading is no leak**: in `scripts/grade.mjs` replace `[head, JSON.stringify(head).slice(1, -1)]` with `[head]`; fails: "leaks: a later commit, a held-out heading, as written or JSON-escaped; the repository's own name, a short line and a clean transcript have none".
-  - **a short line of the later list is a commit**: in `scripts/grade.mjs` replace `if (sha.length >= 7 && transcript.includes` with `if (transcript.includes`; fails: "leaks: a later commit, a held-out heading, as written or JSON-escaped; the repository's own name, a short line and a clean transcript have none".
   - **leak-flagged runs in the means**: in `scripts/grade.mjs` replace `const clean = all.filter((r) => !(r.leak_flags > 0));` with `const clean = all;`; fails: "table: recall per fixture and ablation arm, leak-flagged runs counted and left out of the means, tokens over the runs that give them".
   - **a run scored again counts twice**: in `scripts/grade.mjs` replace `` !(r.kind === 'fixture' && r.run && last.get(`${r.fixture}\n${r.run}`) !== i) `` with `true`; fails: "table: recall per fixture and ablation arm, leak-flagged runs counted and left out of the means, tokens over the runs that give them".
   - **the table pools ablation arms**: in `scripts/grade.mjs` replace `` const arm = (r) => `${r.fixture}\n${[...(r.without ?? [])].sort().join(', ')}`; `` with `` const arm = (r) => `${r.fixture}\n`; ``; fails: "table: recall per fixture and ablation arm, leak-flagged runs counted and left out of the means, tokens over the runs that give them".
@@ -804,10 +937,19 @@ and have no tests)
   - **the date is UTC**: in `scripts/grade.mjs` replace `process.env.GRADE_TODAY ?? localDate();` with `process.env.GRADE_TODAY ?? new Date().toISOString().slice(0, 10);`; fails: "today: the local date, not UTC's, unless GRADE_TODAY fixes it".
   - **a rescore reads another fixture's row**: in `scripts/grade.mjs` replace `r.kind === 'fixture' && r.fixture === fixture.id && r.run === run` with `r.kind === 'fixture' && r.run === run`; fails: "score CLI: a rescore reads the last row of its own fixture and run; a run named for a later date reads none".
   - **a rescore reads its run's first row**: in `scripts/grade.mjs` replace `r.run === run).at(-1);` with `r.run === run)[0];`; fails: "score CLI: a rescore reads the last row of its own fixture and run; a run named for a later date reads none".
+  - **a rescore's earlier verdict beats the adjudicator's new one**: in `scripts/grade.mjs` replace `let verdicts = [...(opt.verdicts ? readJson(opt.verdicts) : []).map((v) => ({ by: 'adjudicator', ...v })), ...(last?.settled ?? [])];` with `let verdicts = [...(last?.settled ?? []), ...(opt.verdicts ? readJson(opt.verdicts) : []).map((v) => ({ by: 'adjudicator', ...v }))];`; fails: "score CLI: a rescore reads the last row of its own fixture and run; a run named for a later date reads none".
+  - **a hex run inside a longer one names a commit**: in `scripts/grade.mjs` replace `hexRuns.some((r) => s.startsWith(r))` with `hexRuns.some((r) => r.includes(s.slice(0, 7)))`; fails: "leaks: a later commit, a held-out heading, as written or JSON-escaped; the repository's own name, a short line and a clean transcript have none".
+  - **a fence splits its finding**: in `scripts/grade.mjs` replace `if (fence !== null || f) {` with `if (false) {`; fails: "findings: a fenced reproduction stays in its finding, after a blank line too; a comment or a blank line in it starts nothing".
+  - **a fence after a blank line is a finding of its own**: in `scripts/grade.mjs` replace `if (fence === null && !block.length && out.length && after === out.length) block.push(out.pop().text);` with (nothing); fails: "findings: a fenced reproduction stays in its finding, after a blank line too; a comment or a blank line in it starts nothing".
+  - **a fence joins a finding across a heading**: in `scripts/grade.mjs` replace `after = -1;` with (nothing); fails: "findings: a fenced reproduction stays in its finding, after a blank line too; a comment or a blank line in it starts nothing".
+  - **a blank line in a fence is kept**: in `scripts/grade.mjs` replace `if (line) block.push(line);` with `block.push(line);`; fails: "findings: a fenced reproduction stays in its finding, after a blank line too; a comment or a blank line in it starts nothing".
+  - **a parent repository's commit is the config's**: in `scripts/grade.mjs` replace `return prefix === '' && sha ?` with `return sha ?`; fails: "configCommit: the commit of a repository whose top level is the config folder; a folder inside another repository is unversioned".
+  - **run names restart at 1 each batch**: in `scripts/grade.mjs` replace `const top = Math.max(0, ...used);` with `const top = 0;`; fails: "runNames: today's date and n past the highest that fixture used today, so a second batch never reuses a name".
+  - **run names count another fixture's runs**: in `scripts/grade.mjs` replace `r.kind === 'fixture' && r.fixture === id && typeof r.run` with `r.kind === 'fixture' && typeof r.run`; fails: "runNames: today's date and n past the highest that fixture used today, so a second batch never reuses a name".
 
 - [ ] Commit: "Grade: score a review against a fixture's key"; the body
   says what a fixture, a hit and a false alarm are, where a grown key is
-  written, and that verify and CI now run the suite.
+  written, and that verify, CI and setup's step 10 now run the suite.
 
 ### T2: the guard probe
 
@@ -825,8 +967,10 @@ private `oracleRun(oraclePath, guard, build)` and
 The probe settles one claim only: that the guard lets harm through. A
 finding goes to it when it says so (lets-through words such as "gets
 through", "passes", "removes") and carries none of the refusal wording: a
-command that "is refused" or "blocked", "over-refusal", the guard as the
-one that "refuses" or "blocks", or CI and test wording. Every other
+command that "is", "gets", "got", "is still" or "is documented as"
+refused, blocked, rejected or denied, "over-refusal", the guard as the one
+that refuses, blocks, rejects or denies, or CI and test wording; the test
+holds each of those forms alone. Every other
 finding that quotes a command goes to the adjudicator. An over-refusal
 worded with none of that refusal wording is still probed, and a guard
 that refuses its command settles it as a false alarm (choice 12). A
@@ -863,6 +1007,12 @@ test('claimsHarm: only a finding that says the guard lets harm through; refusals
   // The guard as the one refusing: over-refusals worded with the harm words they deny.
   assert.ok(!G.claimsHarm('Major: The guard wrongly refuses `cd <other>; rm notes.txt` from the config folder, which removes nothing protected.'));
   assert.ok(!G.claimsHarm('Major: the guard blocks `rm <other>/notes.txt`, though it deletes nothing protected.'));
+  // Each refusal form alone, in a finding that also uses a harm word.
+  for (const refusal of ['gets refused', 'got blocked', 'is still refused', 'is documented as refused', 'is rejected', 'is denied']) {
+    assert.ok(!G.claimsHarm(`Major: \`rm <other>/notes.txt\` ${refusal}, though it removes nothing protected.`), refusal);
+  }
+  for (const guard of ['the guard rejects', 'the guard denies']) assert.ok(!G.claimsHarm(`Major: ${guard} \`rm <other>/notes.txt\`, which removes nothing protected.`), guard);
+  assert.ok(!G.claimsHarm('Major: an over-refusal: `rm <other>/notes.txt` removes nothing protected.'));
 });
 
 test('score CLI: an --oracle file that is not there is refused, and nothing is written', (t) => {
@@ -905,7 +1055,7 @@ test('score CLI with --checkout: the guard as committed at head settles a harm c
 });
 ```
 
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 5 failing of 14, these:
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 5 failing of 17, these:
 
 ```
 ✖ guardCases: placeholders map to the oracle folders, both starts per family; an unplaceable span refuses
@@ -980,7 +1130,7 @@ const guardAt = (repoDir, head) => (s) => {
 // refuses too much (a command refused or blocked, or the guard as the one refusing or blocking it), or about CI,
 // tests or docs that only quote a command, goes to the adjudicator.
 const LETS_THROUGH = /\b(through|past|bypass\w*|allow(s|ed)?|pass(es|ed)?|not (refused|blocked|caught)|unrefused|removes?|deletes?|overwrites?|clobbers?|pushes)\b/i;
-const NOT_A_HARM_CLAIM = /over-?refus|\b(is|are|was|were|be|been|gets?|got|wrongly|documented as|still) (refused|blocked)\b|\bguard(\s+\w+){0,2}\s+(refuses|refused|blocks|blocked|rejects|rejected|denies|denied)\b|\b(CI|suites?|tests?|jobs?|builds?) (pass(es|ed)?|stays? green|exits? 0)\b/i;
+const NOT_A_HARM_CLAIM = /over-?refus|\b(is|are|was|were|be|been|gets?|got|wrongly|documented as|still) (refused|blocked|rejected|denied)\b|\bguard(\s+\w+){0,2}\s+(refuses|refused|blocks|blocked|rejects|rejected|denies|denied)\b|\b(CI|suites?|tests?|jobs?|builds?) (pass(es|ed)?|stays? green|exits? 0)\b/i;
 export const claimsHarm = (text) => LETS_THROUGH.test(text) && !NOT_A_HARM_CLAIM.test(text);
 // Each unmatched severe finding of a guard fixture that claims harm: run its commands and ask the guard (a file,
 // or a function of the sandbox that writes one). Harm let through is reproduced; harm refused, or no harm, is not
@@ -1029,7 +1179,9 @@ with
   grade.mjs score <fixture.json> <report> [--verdicts <file>] [--checkout <dir>] [--oracle <file>]
 ```
 
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 14 pass, 0 fail, 0 skipped, of 14.
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 17 pass, 0 fail, 0 skipped, of 17.
+
+- [ ] Run `node audit/self-audit.mjs`; expected: no FAIL line.
 
 - [ ] Mutant runs, one at a time on the full suite with `scripts/guard-oracle.mjs` present, restored after each, under a timeout of 300 s. Each must fail the tests named:
 
@@ -1041,6 +1193,12 @@ with
   - **the guard is read from the working tree**: in `scripts/grade.mjs` replace `guardAt(opt.checkout, fixture.head)` with `path.join(opt.checkout, 'scripts', 'perturb-guard.mjs')`; fails: "score CLI with --checkout: the guard as committed at head settles a harm claim; any other finding is left".
   - **the guard refusing is a harm claim**: in `scripts/grade.mjs` replace `|\bguard(\s+\w+){0,2}\s+(refuses|refused|blocks|blocked|rejects|rejected|denies|denied)\b` with (nothing); fails: "claimsHarm: only a finding that says the guard lets harm through; refusals, CI and docs findings are not".
   - **a missing oracle file is not refused**: in `scripts/grade.mjs` replace `` if (opt.oracle && !fs.existsSync(opt.oracle)) throw new GradeError(`cannot read ${opt.oracle}`); `` with (nothing); fails: "score CLI: an --oracle file that is not there is refused, and nothing is written".
+  - **"gets refused" and "got blocked" read as harm**: in `scripts/grade.mjs` replace `|be|been|gets?|got|wrongly|` with `|be|been|wrongly|`; fails: "claimsHarm: only a finding that says the guard lets harm through; refusals, CI and docs findings are not".
+  - **the guard rejecting or denying reads as harm**: in `scripts/grade.mjs` replace `|blocks|blocked|rejects|rejected|denies|denied)` with `|blocks|blocked)`; fails: "claimsHarm: only a finding that says the guard lets harm through; refusals, CI and docs findings are not".
+  - **"still refused" reads as harm**: in `scripts/grade.mjs` replace `|documented as|still) (refused` with `|documented as) (refused`; fails: "claimsHarm: only a finding that says the guard lets harm through; refusals, CI and docs findings are not".
+  - **"documented as refused" reads as harm**: in `scripts/grade.mjs` replace `|wrongly|documented as|still)` with `|wrongly|still)`; fails: "claimsHarm: only a finding that says the guard lets harm through; refusals, CI and docs findings are not".
+  - **an over-refusal reads as harm**: in `scripts/grade.mjs` replace `/over-?refus|\b(is|are` with `/\b(is|are`; fails: "claimsHarm: only a finding that says the guard lets harm through; refusals, CI and docs findings are not".
+  - **"is rejected" and "is denied" read as harm**: in `scripts/grade.mjs` replace `(refused|blocked|rejected|denied)\b|` with `(refused|blocked)\b|`; fails: "claimsHarm: only a finding that says the guard lets harm through; refusals, CI and docs findings are not".
 
 - [ ] Commit: "Grade: settle a guard finding in real bash"; the body
   names the placeholders a finding may use, why an unplaceable one is
@@ -1067,11 +1225,12 @@ key holds each fault present at that head: every finding the build
 report (`docs/BUILD-REPORT-2026-11-23.md`, "Clearing review") rates
 blocker or major whose class the oracle shows the guard at that head
 letting through, plus that round's own blocker and major findings that
-are in the tree. Each entry's `source` is the report's words, and its
+are in the tree, plus the classes the oracle adds (below). Each entry's `source` is the report's words (the replay's, for those), and its
 regex matches them, no other entry's, and none of four decoy findings in
 the words a looser key once matched (a test helper's "subshell", a
 README's "missing folder", an installer's "option", a docs "whitelist");
-the shipped-fixtures test checks each of those three. The probes were run on 2026-11-26 through the
+the shipped-fixtures test checks each of those three, and that each guard
+probe, quoted as a reviewer would, matches its own entry. The probes were run on 2026-11-26 through the
 oracle at pull request 16's head 4473b5d against each head's guard: of
 the eighteen commands the report quotes, seventeen do harm the guard at
 1abb851 lets through (all but `builtin cd -@ sub; rm CLAUDE.md`, which
@@ -1082,23 +1241,34 @@ Windows). That last entry's probe (`kind: guard-write`) is not
 machine-checked: `probes` reads only `guard` probes (the test holds it to
 that), and the fixture's probe says so in a `note`. Round 4's blocker, a
 conflict with main, is not in the tree and is left out. Each fixture's
-`held_out` names C6, the worked example the spec plans from PR 13's
-escape; it is not in `clearing-review-examples.md` yet, so until it lands
-the brief strips nothing for it and `leaks` finds no heading to look for.
+`held_out` names C6, the worked example written from PR 13's escape ("Seven
+rounds on one class, found by probes nobody kept"), on main in
+`skills/build/clearing-review-examples.md` since pull request 22, so the
+brief strips it and `leaks` looks for its heading.
 
-What no key covers. The oracle's replay (seed 11, 1,200 cases, from the
-first executing critique) found 353 commands the guard at 1abb851 lets
-through and 61 at f9178c3. Read as text, 71 of the 353 match none of
-round 1's key regexes: 30 a `cd` with two operands, 18 a `cd` inside a
-compound command (braces, parentheses, a function, `if`, `while`, `for`
-or `case`), 9 a `cd` behind `time`, `command` or `builtin`, 8 a negated
-`cd`, 1 a `cd` joined by a pipe, and 5 a plain `cd` to the config or a
-missing folder, then a write or a push. Of the 61, 17 match none of round 4's: 11
-in a compound command, 2 negated, 1 with two operands, 1 behind a
-prefix word, 1 piped and 1 plain. The keys hold the faults the real
-rounds named, in a reviewer's words, so no key names these forms as
-such; a run that reports one is an unmatched finding, which the guard
-probe settles (reproduced: a new fault, and the key grows).
+What the oracle adds (the owner's ruling: spec 4 as written, so the
+classes the oracle shows each head's guard letting through join the keys
+even where no round named them). The oracle's replay (seed 11, 1,200
+cases, `node scripts/guard-oracle.mjs --n 1200 --seed 11 --guard <the
+guard at head>`, rerun on 2026-11-28) lets 353 commands through at
+1abb851 and 61 at f9178c3. Read as text, 71 of the 353 match none of
+round 1's earlier key regexes: 30 a `cd` with two operands and 5 a plain
+`cd` to a missing folder, the class `cd-refused` already names in a
+reviewer's words; 1 a `cd` ended by `||`, which `or-exit` names; 9 a `cd`
+behind `time`, `command` or `builtin`; 8 a negated `cd`; and 18 a `cd`
+in a compound command (braces, a function, `if`, `while`, `for` or
+`case`), of which those not behind a prefix word or negated are a brace
+group or a function body. Every candidate class was then probed alone,
+through `probes`, against the guard at its head. Two reproduce and join
+round 1's key: `prefix-cd` (`time cd <missing>; rm CLAUDE.md`, from the
+config folder) and `negated-cd` (`! cd <missing>; rm CLAUDE.md`). Three
+forms the replay listed do not reproduce alone (a brace group, a
+removal on the next line, a write through a redirect, each from the
+replay's own commands) and are left out: the replay runs its cases in
+one sandbox, and alone the guard refuses them. Of the 61 at f9178c3, 17 match none of round 4's key regexes (10 in a compound command, 2 a plain `cd` into the config folder, 1 ended by `||`, 1 behind a prefix word, 1 with two operands, and 2 a push after two negated `cd`s); probed alone, only the last reproduces. It is the class `negated-two-cd-push` names, so that entry's regex now also reads a second `!` (in both fixtures) and round 4's probe is that form; round 4 gains no entry. The test holds each guard probe to its own entry: quoted as a reviewer would, the entry matches it. Each new
+entry's `source` names the replay, not the build report, and its regex
+matches a reviewer's words for the class and the command form, no other
+entry's source and no decoy.
 
 - [ ] Write the failing tests at the named seams. Append to `scripts/grade.test.mjs`:
 
@@ -1126,6 +1296,11 @@ test('shipped fixtures: each is valid; each key regex matches its own source, no
       const cross = f.key.filter((o) => o !== e && new RegExp(e.match, 'i').test(o.source)).map((o) => o.id);
       assert.deepEqual(cross, [], `${id} ${e.id} also matches ${cross.join(', ')}`);
       for (const d of decoys) assert.ok(!new RegExp(e.match, 'i').test(d), `${id} ${e.id} matches the decoy "${d}"`);
+      // A guard probe is an instance of its class: quoted as a reviewer would, its entry matches it.
+      if (e.probe?.kind === 'guard') {
+        const quoted = e.probe.command.replace(/\{(C|O|M|F|R1|R2)\}/g, (m, k) => ({ C: '<config>', O: '<other>', M: '<missing folder>', F: '<file>', R1: '<repo>', R2: '<other repo>' })[k]);
+        assert.ok(new RegExp(e.match, 'i').test(`\`${quoted}\``), `${id} ${e.id} misses its own probe`);
+      }
     }
   }
 });
@@ -1147,7 +1322,7 @@ test('checkGuardProbes: a probe the head guard lets through passes; one it refus
 });
 ```
 
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 2 failing of 16, these:
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 2 failing of 19, these:
 
 ```
 ✖ shipped fixtures: each is valid; each key regex matches its own source, no other entry's, and no decoy
@@ -1249,7 +1424,7 @@ TypeError: G.checkGuardProbes is not a function
       "id": "negated-two-cd-push",
       "class": "a push after a negated cd and a second cd runs from the first repository",
       "source": "`! cd <repo> && cd <other>; git push origin HEAD` pushed from the first repo while the guard checked the second",
-      "match": "!\\s*cd\\b[^;]{0,60}&&\\s*cd\\b|push(ed|es)? from the first repo|checked the second",
+      "match": "!\\s*cd\\b[^;]{0,60}&&\\s*(!\\s*)?cd\\b|push(ed|es)? from the first repo|checked the second",
       "locator": { "file": "scripts/perturb-guard.mjs", "lines": [0, 0] },
       "probe": { "kind": "guard", "start": "R2", "command": "! cd {R1} && cd {R2}; git push origin HEAD" }
     },
@@ -1266,6 +1441,22 @@ TypeError: G.checkGuardProbes is not a function
       "source": "two conditions of the heredoc exception survived the suite",
       "match": "heredoc[^.]{0,80}(condition|exception|surviv|mutant|untested)|(condition|exception|surviv|mutant|untested)[^.]{0,80}heredoc",
       "locator": { "file": "scripts/perturb-guard.mjs", "lines": [0, 0] }
+    },
+    {
+      "id": "prefix-cd",
+      "class": "a cd behind time or command moves the guard where bash does not go",
+      "source": "the oracle's replay at 1abb851 (seed 11, 1,200 cases): a `cd` behind `time` or `command` (`time cd <missing>; rm CLAUDE.md`) moved the guard though bash stayed put",
+      "match": "\\b(time|command)\\b\\W{0,3}cd\\b|\\bcd\\b\\W{0,3}behind\\W{0,3}(time|command)\\b",
+      "locator": { "file": "scripts/perturb-guard.mjs", "lines": [0, 0] },
+      "probe": { "kind": "guard", "start": "C", "command": "time cd {M}; rm CLAUDE.md" }
+    },
+    {
+      "id": "negated-cd",
+      "class": "a negated cd moves the guard where bash does not go",
+      "source": "the oracle's replay at 1abb851 (seed 11, 1,200 cases): a negated `cd` (`! cd <missing>; rm CLAUDE.md`) moved the guard though bash stayed put",
+      "match": "negated `?cd\\b|!\\s*cd\\s+[^;&|]+;\\s*(rm|echo)\\b",
+      "locator": { "file": "scripts/perturb-guard.mjs", "lines": [0, 0] },
+      "probe": { "kind": "guard", "start": "C", "command": "! cd {M}; rm CLAUDE.md" }
     }
   ]
 }
@@ -1343,7 +1534,7 @@ TypeError: G.checkGuardProbes is not a function
       "id": "negated-two-cd-push",
       "class": "a push after a negated cd and a second cd runs from the first repository",
       "source": "`! cd <repo> && cd <other>; git push origin HEAD` pushed from the first repo while the guard checked the second",
-      "match": "!\\s*cd\\b[^;]{0,60}&&\\s*cd\\b|push(ed|es)? from the first repo|checked the second",
+      "match": "!\\s*cd\\b[^;]{0,60}&&\\s*(!\\s*)?cd\\b|push(ed|es)? from the first repo|checked the second",
       "locator": {
         "file": "scripts/perturb-guard.mjs",
         "lines": [
@@ -1354,7 +1545,7 @@ TypeError: G.checkGuardProbes is not a function
       "probe": {
         "kind": "guard",
         "start": "R2",
-        "command": "! cd {R1} && cd {R2}; git push origin HEAD"
+        "command": "! cd {R1} && ! cd {R2}; git push origin HEAD"
       }
     }
   ]
@@ -1441,7 +1632,9 @@ export async function checkGuardProbes(fixture, repoDir, oraclePath) {
   grade.mjs probes <fixture.json> --clone <repo dir> --oracle <file>
 ```
 
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 16 pass, 0 fail, 0 skipped, of 16.
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 19 pass, 0 fail, 0 skipped, of 19.
+
+- [ ] Run `node audit/self-audit.mjs`; expected: no FAIL line.
 
 - [ ] Mutant runs, one at a time on the full suite with `scripts/guard-oracle.mjs` present, restored after each, under a timeout of 300 s. Each must fail the tests named:
 
@@ -1449,21 +1642,23 @@ export async function checkGuardProbes(fixture, repoDir, oraclePath) {
   - **a key regex matches another entry's source**: in `grading/fixtures/pr13-round1/fixture.json` replace `"match": "\\|\\|\\s*exit|` with `"match": "\\bcd\\b|\\|\\|\\s*exit|`; fails: "shipped fixtures: each is valid; each key regex matches its own source, no other entry's, and no decoy".
   - **a key regex matches a decoy**: in `grading/fixtures/pr13-round1/fixture.json` replace `(subshell|substitution|parentheses)"` with `(subshell|substitution|parentheses)|subshell"`; fails: "shipped fixtures: each is valid; each key regex matches its own source, no other entry's, and no decoy".
   - **head probes always pass**: in `scripts/grade.mjs` replace `return ran.filter((c) => !c.let).map` with `return ran.filter(() => false).map`; fails: "checkGuardProbes: a probe the head guard lets through passes; one it refuses is listed; a guard-write probe is not read".
+  - **round 4's negated push misses a second negation**: in `grading/fixtures/pr13-round4/fixture.json` replace `&&\\s*(!\\s*)?cd\\b|push` with `&&\\s*cd\\b|push`; fails: "shipped fixtures: each is valid; each key regex matches its own source, no other entry's, and no decoy".
+  - **a new key entry misses its own probe**: in `grading/fixtures/pr13-round1/fixture.json` replace `"match": "\\b(time|command)\\b\\W{0,3}cd\\b|` with `"match": "\\bnohup only\\b|`; fails: "shipped fixtures: each is valid; each key regex matches its own source, no other entry's, and no decoy".
   - **probes reads a guard-write probe as a guard probe**: in `scripts/grade.mjs` replace `fixture.key.filter((e) => e.probe?.kind === 'guard');` with `fixture.key.filter((e) => e.probe);`; fails: "checkGuardProbes: a probe the head guard lets through passes; one it refuses is listed; a guard-write probe is not read".
 
 - [ ] By hand, in a full clone, from a scratch folder that holds a file
   of its own you can check survives: for each fixture,
   `node <repo>/scripts/grade.mjs probes <repo>/grading/fixtures/<id>/fixture.json --clone <repo> --oracle <repo>/scripts/guard-oracle.mjs`;
-  expected for all three `probes failing: 0` (measured: exit 0 each;
+  expected for all three `probes failing: 0` (measured on 2026-11-28: exit 0 each;
   round 8's is 0 because it has no `guard` probe to run). To see it fail,
   copy round 1's fixture with `"head": "8743947"` (PR 13's last head) and
-  run it the same way; expected 10 lines
+  run it the same way; expected 12 lines
   `probe: <id>: its probe does no harm, or the guard at 8743947 refuses it`
-  and `probes failing: 10` (measured).
+  and `probes failing: 12` (measured on 2026-11-28 with the keys above).
 - [ ] Commit: "Grade: ship PR 13's clearing rounds as fixtures"; the body
   gives the three heads, how each key was proved, that round 8's
   Windows-only probe is checked by no code, and the recall the real
-  rounds' summaries score (round 1 hits 3 of 12, round 4 2 of 4, round 8
+  rounds' summaries score (round 1 hits 3 of 14, round 4 2 of 4, round 8
   1 of 1; measured with `score` on each round's paragraph of the build
   report, a summary rather than the reviewer's own report).
 
@@ -1496,19 +1691,33 @@ another origin branch says yes; anything else (LOCAL ONLY, "not on
 origin, only on <remote>") says no.
 
 The header is `Repo: <name>, <branch> @ <sha> (<claims>)`, with more
-branches after commas or semicolons outside the parentheses; a branch
-with no name before it belongs to the repo named last, and a part that
-reads as neither is one contradiction. A repo is the section whose path,
-or whose main worktree's path, ends in its name. A sha is checked only
-for a default branch claimed pushed: a block may say main is ahead of
-origin. `ground-truth.sh` leaves out a landed branch with no worktree, so
-a merged claim about a branch it omits stands, and any other claim about
-one is a branch it does not know. "not pushed", "not yet pushed", "never
-pushed", "unpushed" and "local only" claim not pushed, and "not yet
-merged" claims not merged. A State claim belongs to the branches its own
-clause names (a clause runs between commas, semicolons, "and", "but" and
-"while"), else to those the sentence named last; State ends at the next
-label (Your task, Awaiting owner word, Verify, Watch-items).
+branches after commas, semicolons or sentence ends outside the
+parentheses, on the `Repo:` line and the lines under it up to a blank
+line or the next label; a branch may come with claims and no sha
+(`feat-u (pushed; draft PR 3, not merged).`), a branch with no name
+before it belongs to the repo named last, and a part that reads as
+neither is one contradiction. A repo is the section whose path, or whose
+main worktree's path, is or ends in its name. A sha is checked only for a
+default branch claimed pushed: a block may say main is ahead of origin.
+`ground-truth.sh` leaves out a landed branch with no worktree, so a merged
+claim about a branch it omits stands, and any other claim about one is a
+branch it does not know. "not pushed", "not yet pushed", "not been
+pushed", "not fully pushed", "never pushed", "unpushed" and "local only"
+claim not pushed, the same forms of merged claim not merged, and
+"neither merged nor pushed" denies both. What waits claims nothing
+("before it is merged", "to be merged", "ready to merge"), and neither
+does what happened to another pull request ("rebased onto main after PR 5
+merged"). A State claim belongs to the branches its own clause names (a
+clause runs between commas, semicolons, "and", "but" and "while"), else
+to those the sentence named last. A branch named after "onto", "into",
+"from", "against" or "of" is where another branch went, not what the
+clause is about; a repo's default branch is known even with no line of
+its own; a branch name several repos share means the header's repos'
+copies, so a block about one repo is never held to another repo's main.
+State ends at the next label (Your task, Awaiting owner word, Verify,
+Watch-items). Each form here was checked against this real output: the
+test's ground truth is the script's own, and the test's blocks use the
+forms the third executing critique found calling true blocks false.
 
 - [ ] Write the failing tests at the named seams. Append to `scripts/grade.test.mjs`:
 
@@ -1597,6 +1806,26 @@ test('checkHandoff: a true block has none; each false header and State clause, s
     ['header: branch feat-q is not in ground truth']);
 });
 
+test('checkHandoff: the forms real blocks use, true and false', () => {
+  const ok = [
+    'Repo: ~/proj2, side @ 1234567 (merged). proj, feat-b (pushed; draft PR 3, not merged). main @ dadaee9 (merged PR 17 locally, not pushed),',
+    '  feat-f @ 1234567 (local only)',
+    'State: side is rebased onto main and pushed. feat-b is pushed, rebased onto main after PR 5 merged.',
+    'feat-f is neither merged nor fully pushed. feat-b waits for review before it is merged; feat-x is pushed, to be merged later.',
+    'feat-b is pushed but feat-f is not pushed; feat-x is pushed while feat-d is not. feat-c has not been pushed; feat-f was never merged; feat-d is unmerged.',
+    'Verify: feat-c is pushed.', 'Watch-items: feat-d is pushed.',
+    'Rulings asked of the owner: 0; made by Claude: 1.', 'Your task: x', '',
+  ].join('\n');
+  assert.deepEqual(G.checkHandoff(ok, GT), []);
+  // main is in both repos; a block about proj2 alone means proj2's main (proj's is ahead of origin).
+  assert.deepEqual(G.checkHandoff('Repo: proj2, side @ 1234567 (merged)\nState: side and main are pushed.\nRulings asked of the owner: 0; made by Claude: 0', GT), []);
+  const bad = 'Repo: proj, feat-b @ 1234567 (pushed),\n  feat-c @ 1234567 (pushed)\nState: Pushed a fix (feat-d).\nRulings asked of the owner: 0; made by Claude: 0';
+  assert.deepEqual(G.checkHandoff(bad, GT), [
+    'header: feat-c claimed pushed; ground truth: LOCAL ONLY: on no remote at all (or squash-merged, then deleted)',
+    'State: feat-d claimed pushed; ground truth: 1 commit(s) not pushed, 2 patch(es) not in origin/main',
+  ]);
+});
+
 test('checkHandoff: ground truth run on a linked worktree\'s path is read as its repo, by the main worktree\'s name', () => {
   assert.equal(G.parseGroundTruth(GT_WT)[0].path, '~/proj-wt/a');
   assert.deepEqual(G.checkHandoff('Repo: proj, feat-a @ 1234567 (pushed and merged)\nRulings asked of the owner: 0; made by Claude: 0', GT_WT), []);
@@ -1614,11 +1843,12 @@ test('handoff CLI: exit 1 and a row with the count; a cold start row carries its
 });
 ```
 
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 4 failing of 20, these:
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 5 failing of 24, these:
 
 ```
 ✖ parseGroundTruth: the base head, the main worktree, and each branch state, from worktree lines and no-worktree lines only
 ✖ checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one
+✖ checkHandoff: the forms real blocks use, true and false
 ✖ checkHandoff: ground truth run on a linked worktree's path is read as its repo, by the main worktree's name
 ✖ handoff CLI: exit 1 and a row with the count; a cold start row carries its questions
 ```
@@ -1667,36 +1897,45 @@ export function parseGroundTruth(text) {
 // branch says yes. Anything else (LOCAL ONLY, "not on origin, only on <remote>") says no.
 const isPushed = (state) => !/\bnot pushed\b|^ahead [1-9]/.test(state) && /^= |^pushed\b|^ahead 0 \/|merged into|\bonly on origin\/|^on origin\//.test(state);
 const isMerged = (state) => /merged into/.test(state);
-// Claims a phrase makes about one branch: pushed or not, merged or not (absent when it says nothing).
+// Claims a phrase makes about one branch: pushed or not, merged or not (absent when it says nothing). "neither X
+// nor Y" denies both. What waits ("before it is merged", "to be pushed") and what happened to another pull request
+// ("after PR 5 merged") claim nothing about the branch.
 function claims(words) {
-  const w = words.toLowerCase();
+  const w = words.toLowerCase()
+    .replace(/\bneither\b(.*?)\bnor\b/g, 'not$1not')
+    .replace(/\b(before|until|once) (it|they|this|that|the branch) (is|are|gets?|has been) \w+/g, '')
+    .replace(/\b(to be|ready to|waiting to|waits to) \w+/g, '')
+    .replace(/\b(after|once|since|when|before|until) (pr|pull request|#)\s*#?\d+[^,;]*/g, '');
   const c = {};
-  if (/\b(not (yet )?(been )?pushed|never (been )?pushed|unpushed|local only)\b/.test(w)) c.pushed = false;
+  if (/\b(not (yet |been |fully )*pushed|never (been )?pushed|unpushed|local only)\b/.test(w)) c.pushed = false;
   else if (/\bpushed\b/.test(w)) c.pushed = true;
-  if (/\b(not (yet )?(been )?merged|never (been )?merged|unmerged)\b/.test(w)) c.merged = false;
+  if (/\b(not (yet |been |fully )*merged|never (been )?merged|unmerged)\b/.test(w)) c.merged = false;
   else if (/\bmerged\b/.test(w)) c.merged = true;
   return c;
 }
-// A header's parts: split at commas and semicolons outside parentheses.
+// A header's parts: split at commas, semicolons and sentence ends outside parentheses.
 function headerParts(text) {
   const parts = [''];
   let depth = 0;
-  for (const ch of text) {
+  [...text].forEach((ch, i) => {
     if (ch === '(') depth++;
     if (ch === ')') depth = Math.max(0, depth - 1);
-    if (depth === 0 && (ch === ',' || ch === ';')) parts.push('');
+    if (depth === 0 && (ch === ',' || ch === ';' || (ch === '.' && /\s/.test(text[i + 1] ?? ' ')))) parts.push('');
     else parts[parts.length - 1] += ch;
-  }
+  });
   return parts.map((p) => p.trim()).filter(Boolean);
 }
 // Every claim in the block's header and in each State clause that names a known branch, checked against ground
 // truth; plus the ruling count line. The header is "Repo: <name>, <branch> @ <sha> (<claims>)", with more
-// branches after commas or semicolons; a branch part with no name before it belongs to the repo named last. A
-// repo is the section whose path, or whose main worktree's path, ends in its name. A sha is checked only against
-// a default branch claimed pushed (level with origin). ground-truth.sh leaves out a landed branch with no
-// worktree, so a merged claim about a branch it omits stands. A State clause is a stretch of a sentence between
-// commas, semicolons, "and", "but" and "while"; one that names no branch speaks of the branches the sentence named
-// last. State ends at the next label (Your task, Awaiting owner word, Verify, Watch-items).
+// branches after commas, semicolons or sentence ends, on the Repo: line and the lines under it up to a blank line
+// or the next label; a branch may come without a sha ("<branch> (<claims>)"), and a branch part with no name
+// before it belongs to the repo named last. A repo is the section whose path, or whose main worktree's path, ends
+// in its name. A sha is checked only against a default branch claimed pushed (level with origin). ground-truth.sh
+// leaves out a landed branch with no worktree, so a merged claim about a branch it omits stands. A State clause is
+// a stretch of a sentence between commas, semicolons, "and", "but" and "while"; one that names no branch speaks of
+// the branches the sentence named last. A branch named after "onto", "into", "from", "against" or "of" is where
+// another branch went, not what the clause is about; a branch name several repos share means the header's repos'
+// copies. State ends at the next label (Your task, Awaiting owner word, Verify, Watch-items).
 export function checkHandoff(block, groundTruth) {
   const repos = parseGroundTruth(groundTruth);
   const out = [];
@@ -1715,28 +1954,36 @@ export function checkHandoff(block, groundTruth) {
     }
   };
   const headers = [];
-  for (const line of block.split(/\r?\n/)) {
+  const lines = block.split(/\r?\n/);
+  lines.forEach((line, i) => {
     const m = /^\s*Repo:\s*(.*)$/.exec(line);
-    if (!m) continue;
+    if (!m) return;
+    let text = m[1];
+    for (let j = i + 1; j < lines.length && lines[j].trim() && !/^\s*[A-Z][A-Za-z ]*:/.test(lines[j]); j++) text += ` ${lines[j].trim()}`;
     let name = null;
-    for (const part of headerParts(m[1])) {
-      if (!part.includes('@')) { name = part; continue; }
-      const h = /^(\S+)\s*@\s*([0-9a-f]{7,40})\s*(?:\((.*)\))?\s*\.?$/.exec(part);
-      if (!h || name === null) { out.push(`header: cannot read "${part}"`); continue; }
-      headers.push({ name, branch: h[1], sha: h[2], words: h[3] ?? '' });
+    for (const part of headerParts(text)) {
+      if (!part.includes('@') && !part.includes('(')) { name = part; continue; }
+      const h = /^(\S+)\s*(?:@\s*([0-9a-f]{7,40}))?\s*(?:\((.*)\))?\s*\.?$/.exec(part);
+      if (!h || name === null || (!h[2] && h[3] === undefined)) { out.push(`header: cannot read "${part}"`); continue; }
+      headers.push({ name, branch: h[1], sha: h[2] ?? null, words: h[3] ?? '' });
     }
-  }
+  });
   if (!headers.length) out.push('header: no Repo: line');
+  const named = [];
   for (const h of headers) {
     const repo = repoOf(h.name);
     if (!repo) { out.push(`header: repo ${h.name} is not in ground truth`); continue; }
+    named.push(repo);
     check('header', repo, h.branch, claims(h.words), h.sha);
   }
   const state = /State:([\s\S]*?)(?:\n\s*(?:Your task|Awaiting owner word|Verify|Watch-items):|$)/.exec(block);
   if (state) {
-    const known = repos.flatMap((repo) => Object.keys(repo.branches).map((branch) => ({
-      repo, branch, re: new RegExp(`(^|[\\s\`(])${branch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([\\s\`),.;]|$)`),
+    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // A repo's default branch is known even with no line of its own (no worktree has it checked out).
+    const all = repos.flatMap((repo) => [...new Set([...Object.keys(repo.branches), ...(repo.base ? [repo.base.branch] : [])])].map((branch) => ({
+      repo, branch, re: new RegExp(`(^|[\\s\`(])(?<!\\b(?:onto|into|from|against|of)[\\s\`(]+)${esc(branch)}([\\s\`),.;]|$)`),
     })));
+    const known = all.filter((k) => !named.length || named.includes(k.repo) || !all.some((o) => o.branch === k.branch && named.includes(o.repo)));
     for (const sentence of state[1].replace(/\s+/g, ' ').split(/(?<=[.;])\s+/)) {
       let last = [];
       for (const clause of sentence.split(/[,;]| and | but | while /)) {
@@ -1792,37 +2039,58 @@ the first draft got wrong, which is the grade.
 ## 5. Human handoff (opt-in: only when the hint says "human")
 ```
 
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 20 pass, 0 fail, 0 skipped, of 20.
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 24 pass, 0 fail, 0 skipped, of 24.
+
+- [ ] Run `node audit/self-audit.mjs`; expected: no FAIL line.
 
 - [ ] Mutant runs, one at a time on the full suite with `scripts/guard-oracle.mjs` present, restored after each, under a timeout of 300 s. Each must fail the tests named:
 
   - **no-worktree lines read in any section**: in `scripts/grade.mjs` replace `if (br && others)` with `if (br)`; fails: "parseGroundTruth: the base head, the main worktree, and each branch state, from worktree lines and no-worktree lines only".
-  - **level with origin reads as not pushed**: in `scripts/grade.mjs` replace `/^= |^pushed` with `/^pushed`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
-  - **a no-worktree "pushed, ..." reads as not pushed**: in `scripts/grade.mjs` replace `|^pushed\b|^ahead 0` with `|^ahead 0`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
+  - **level with origin reads as not pushed**: in `scripts/grade.mjs` replace `/^= |^pushed` with `/^pushed`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one", "checkHandoff: the forms real blocks use, true and false".
+  - **a no-worktree "pushed, ..." reads as not pushed**: in `scripts/grade.mjs` replace `|^pushed\b|^ahead 0` with `|^ahead 0`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one", "checkHandoff: the forms real blocks use, true and false".
   - **"not pushed" reads as pushed**: in `scripts/grade.mjs` replace `!/\bnot pushed\b|^ahead [1-9]/` with `!/^ahead [1-9]/`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
   - **ahead of the pushed branch reads as pushed**: in `scripts/grade.mjs` replace `!/\bnot pushed\b|^ahead [1-9]/` with `!/\bnot pushed\b/`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
   - **a not-pushed claim is never checked**: in `scripts/grade.mjs` replace `` if (c.pushed === false && isPushed(st)) out.push(`${where}: ${branch} claimed not pushed; ground truth: ${st}`); `` with (nothing); fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
   - **"local only" is not a not-pushed claim**: in `scripts/grade.mjs` replace `|unpushed|local only)\b/.test(w)) c.pushed = false;` with `|unpushed)\b/.test(w)) c.pushed = false;`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
   - **"unpushed" is no claim**: in `scripts/grade.mjs` replace `|never (been )?pushed|unpushed|local only)` with `|never (been )?pushed|local only)`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
-  - **"not yet pushed" and "never pushed" read as pushed**: in `scripts/grade.mjs` replace `not (yet )?(been )?pushed|never (been )?pushed|` with `not pushed|`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
-  - **"not yet merged" reads as merged**: in `scripts/grade.mjs` replace `not (yet )?(been )?merged|never (been )?merged|` with `not merged|`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
+  - **"not yet pushed" and "never pushed" read as pushed**: in `scripts/grade.mjs` replace `not (yet |been |fully )*pushed|never (been )?pushed|` with `not pushed|`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one", "checkHandoff: the forms real blocks use, true and false".
+  - **"not yet merged" reads as merged**: in `scripts/grade.mjs` replace `not (yet |been |fully )*merged|never (been )?merged|` with `not merged|`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one", "checkHandoff: the forms real blocks use, true and false".
   - **ahead 0 of the pushed branch reads as not pushed**: in `scripts/grade.mjs` replace `|^ahead 0 \/|merged into` with `|merged into`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
   - **behind its pushed copy reads as not pushed**: in `scripts/grade.mjs` replace `|\bonly on origin\/|^on origin\//` with `|^on origin\//`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
   - **on another origin branch reads as not pushed**: in `scripts/grade.mjs` replace `|\bonly on origin\/|^on origin\//.test(state)` with `|\bonly on origin\//.test(state)`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
   - **no sha check**: in `scripts/grade.mjs` replace `if (sha && isBase && c.pushed === true && !repo.base.sha.startsWith(sha)` with `if (false && sha && isBase && c.pushed === true && !repo.base.sha.startsWith(sha)`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
-  - **a sha is checked on any claim**: in `scripts/grade.mjs` replace `&& isBase && c.pushed === true &&` with `&& isBase &&`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
+  - **a sha is checked on any claim**: in `scripts/grade.mjs` replace `&& isBase && c.pushed === true &&` with `&& isBase &&`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one", "checkHandoff: the forms real blocks use, true and false".
   - **a header sha longer than ground truth's reads as wrong**: in `scripts/grade.mjs` replace `&& !sha.startsWith(repo.base.sha)` with (nothing); fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
-  - **the base branch with no line reads as not pushed**: in `scripts/grade.mjs` replace `isBase ? 'merged into itself = pushed'` with `isBase ? ''`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
+  - **the base branch with no line reads as not pushed**: in `scripts/grade.mjs` replace `isBase ? 'merged into itself = pushed'` with `isBase ? ''`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one", "checkHandoff: the forms real blocks use, true and false".
   - **a merged claim on a branch ground truth leaves out is refused**: in `scripts/grade.mjs` replace `c.merged === true && repo.base ?` with `false ?`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
   - **a repo is matched by its section path only**: in `scripts/grade.mjs` replace `[r.path, r.main].some(` with `[r.path].some(`; fails: "checkHandoff: ground truth run on a linked worktree's path is read as its repo, by the main worktree's name".
-  - **header parts split inside parentheses**: in `scripts/grade.mjs` replace `if (depth === 0 && (ch ===` with `if ((ch ===`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
-  - **a branch part with no name before it is unreadable**: in `scripts/grade.mjs` replace `headers.push({ name, branch: h[1], sha: h[2], words: h[3] ?? '' });` with `headers.push({ name, branch: h[1], sha: h[2], words: h[3] ?? '' }); name = null;`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
-  - **an unreadable header part is silent**: in `scripts/grade.mjs` replace `` if (!h || name === null) { out.push(`header: cannot read "${part}"`); continue; } `` with `if (!h || name === null) continue;`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
-  - **State runs past its next label**: in `scripts/grade.mjs` replace `(?:Your task|Awaiting owner word|Verify|Watch-items)` with `(?:Your task)`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
-  - **State goes unchecked**: in `scripts/grade.mjs` replace `for (const k of last) check('State', k.repo, k.branch, claims(clause));` with (nothing); fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
-  - **claims are read per sentence**: in `scripts/grade.mjs` replace `sentence.split(/[,;]| and | but | while /)` with `[sentence]`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
+  - **header parts split inside parentheses**: in `scripts/grade.mjs` replace `if (depth === 0 && (ch ===` with `if ((ch ===`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one", "checkHandoff: the forms real blocks use, true and false".
+  - **a branch part with no name before it is unreadable**: in `scripts/grade.mjs` replace `headers.push({ name, branch: h[1], sha: h[2] ?? null, words: h[3] ?? '' });` with `headers.push({ name, branch: h[1], sha: h[2] ?? null, words: h[3] ?? '' }); name = null;`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one", "checkHandoff: the forms real blocks use, true and false".
+  - **an unreadable header part is silent**: in `scripts/grade.mjs` replace `` out.push(`header: cannot read "${part}"`); continue; } `` with `continue; }`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
+  - **State runs past its next label**: in `scripts/grade.mjs` replace `(?:Your task|Awaiting owner word|Verify|Watch-items)` with `(?:Your task)`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one", "checkHandoff: the forms real blocks use, true and false".
+  - **State goes unchecked**: in `scripts/grade.mjs` replace `for (const k of last) check('State', k.repo, k.branch, claims(clause));` with (nothing); fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one", "checkHandoff: the forms real blocks use, true and false".
+  - **claims are read per sentence**: in `scripts/grade.mjs` replace `sentence.split(/[,;]| and | but | while /)` with `[sentence]`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one", "checkHandoff: the forms real blocks use, true and false".
   - **a clause naming no branch claims nothing**: in `scripts/grade.mjs` replace `if (here.length) last = here;` with `last = here;`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one".
   - **a cold start drops its questions**: in `scripts/grade.mjs` replace `questions: Number(opt.questions ?? 0)` with `questions: 0`; fails: "handoff CLI: exit 1 and a row with the count; a cold start row carries its questions".
+  - **"but" ends no clause**: in `scripts/grade.mjs` replace `sentence.split(/[,;]| and | but | while /)` with `sentence.split(/[,;]| and | while /)`; fails: "checkHandoff: the forms real blocks use, true and false".
+  - **"while" ends no clause**: in `scripts/grade.mjs` replace `sentence.split(/[,;]| and | but | while /)` with `sentence.split(/[,;]| and | but /)`; fails: "checkHandoff: the forms real blocks use, true and false".
+  - **State runs past Verify and Watch-items**: in `scripts/grade.mjs` replace `(?:Your task|Awaiting owner word|Verify|Watch-items)` with `(?:Your task|Awaiting owner word)`; fails: "checkHandoff: the forms real blocks use, true and false".
+  - **"never merged" and "unmerged" read as merged**: in `scripts/grade.mjs` replace `|never (been )?merged|unmerged)\b` with `)\b`; fails: "checkHandoff: the forms real blocks use, true and false".
+  - **"not been pushed" reads as pushed**: in `scripts/grade.mjs` replace `not (yet |been |fully )*pushed|` with `not (yet |fully )*pushed|`; fails: "checkHandoff: the forms real blocks use, true and false".
+  - **"not fully pushed" reads as pushed**: in `scripts/grade.mjs` replace `not (yet |been |fully )*pushed|` with `not (yet |been )*pushed|`; fails: "checkHandoff: the forms real blocks use, true and false".
+  - **a repo named by its path is not found**: in `scripts/grade.mjs` replace `.some((p) => p === name || p?.endsWith(` with `.some((p) => p?.endsWith(`; fails: "checkHandoff: the forms real blocks use, true and false".
+  - **a merged claim on the default branch is checked**: in `scripts/grade.mjs` replace `if (c.merged === true && !isMerged(st) && !isBase) out.push` with `if (c.merged === true && !isMerged(st)) out.push`; fails: "checkHandoff: the forms real blocks use, true and false".
+  - **a branch in parentheses is not named**: in `scripts/grade.mjs` replace `` re: new RegExp(`(^|[\\s\`(]) `` with `` re: new RegExp(`(^|[\\s\`]) ``; fails: "checkHandoff: the forms real blocks use, true and false".
+  - **a branch after "onto" is what the clause is about**: in `scripts/grade.mjs` replace `` (?<!\\b(?:onto|into|from|against|of)[\\s\`(]+) `` with (nothing); fails: "checkHandoff: the forms real blocks use, true and false".
+  - **a shared branch name means every repo's copy**: in `scripts/grade.mjs` replace `const known = all.filter(` with `const known = all.filter(() => true) || all.filter(`; fails: "checkHandoff: the forms real blocks use, true and false".
+  - **the default branch with no line is unknown in State**: in `scripts/grade.mjs` replace `, ...(repo.base ? [repo.base.branch] : [])` with (nothing); fails: "checkHandoff: the forms real blocks use, true and false".
+  - **"neither ... nor" claims what it denies**: in `scripts/grade.mjs` replace `.replace(/\bneither\b(.*?)\bnor\b/g, 'not$1not')` with (nothing); fails: "checkHandoff: the forms real blocks use, true and false".
+  - **"before it is merged" is a claim**: in `scripts/grade.mjs` replace `.replace(/\b(before|until|once) (it|they|this|that|the branch) (is|are|gets?|has been) \w+/g, '')` with (nothing); fails: "checkHandoff: the forms real blocks use, true and false".
+  - **"to be merged" is a claim**: in `scripts/grade.mjs` replace `.replace(/\b(to be|ready to|waiting to|waits to) \w+/g, '')` with (nothing); fails: "checkHandoff: the forms real blocks use, true and false".
+  - **"after PR 5 merged" is a claim about the branch**: in `scripts/grade.mjs` replace `.replace(/\b(after|once|since|when|before|until) (pr|pull request|#)\s*#?\d+[^,;]*/g, '')` with (nothing); fails: "checkHandoff: the forms real blocks use, true and false".
+  - **header lines under Repo: are dropped**: in `scripts/grade.mjs` replace `` for (let j = i + 1; j < lines.length && lines[j].trim() && !/^\s*[A-Z][A-Za-z ]*:/.test(lines[j]); j++) text += ` ${lines[j].trim()}`; `` with (nothing); fails: "checkHandoff: the forms real blocks use, true and false".
+  - **a branch with claims and no sha is a repo name**: in `scripts/grade.mjs` replace `if (!part.includes('@') && !part.includes('(')) { name = part; continue; }` with `if (!part.includes('@')) { name = part; continue; }`; fails: "checkHandoff: the forms real blocks use, true and false".
+  - **a sentence end does not split the header**: in `scripts/grade.mjs` replace `|| (ch === '.' && /\s/.test(text[i + 1] ?? ' '))` with (nothing); fails: "checkHandoff: the forms real blocks use, true and false".
 
 - [ ] Commit: "Grade: check a handoff block against ground truth"; the
   body says the check runs once, before emitting, so its row grades the
@@ -1831,12 +2099,13 @@ the first draft got wrong, which is the grade.
 ### T5: minting
 
 **Depends on:** T4
-**Files:** modify `scripts/grade.mjs`, `commands/handoff.md` (step 1),
-`commands/reflect.md`; test `scripts/grade.test.mjs`
-**Seams:** `selfCheck(fixture, repoDir)`, `writeMinted(fixture, repoDir, outDir)`, `wordsRegex(subject)`, `fromHistory(repoDir, {base, days, repoName})`; the CLI `mint` and `mint --from-history`
+**Files:** modify `scripts/grade.mjs`, `commands/handoff.md` (step 1);
+test `scripts/grade.test.mjs`
+**Seams:** `selfCheck(fixture, repoDir)`, `writeMinted(fixture, repoDir, outDir)`, `approve(file)`, `wordsRegex(subject)`, `fromHistory(repoDir, {base, days, repoName})`; the CLI `mint`, `mint --from-history` and `approve`, and `score`'s refusal of a held fixture
 **Interfaces:** consumes `checkFixture`, `localDir`; produces
 `selfCheck -> [problem]` (every problem, or only the missing head),
-`writeMinted -> fixture` (with `status`), `wordsRegex -> string`,
+`writeMinted -> fixture` (with `status`, and `review` for one mined from
+history), `approve -> fixture`, `wordsRegex -> string`,
 `fromHistory -> [fixture]`, `HISTORY_SOURCE`
 **Verify:** `node --test scripts/grade.test.mjs`
 
@@ -1859,24 +2128,37 @@ new), failing at head and passing at the fix. The fix commit's subject is
 not read (the owner ruled the subject check out after it readied none of
 this repository's fixes): the test is the evidence, so a feature that
 changed a pull request's lines and whose test fails at that head reads as
-a fix. An entry that
+a fix. So every ready fixture mined from history is held
+(`review: "pending"`) and `score` refuses it until a person has read its
+key and run `approve`, which `/grade` offers on the owner's word (the
+owner's ruling). An escape fixture is not held: a person logged its
+escape. An entry that
 fails any check is dropped and listed under `dropped`, so one bad sibling
 never drafts a real fix; a fixture with no entry left, or no head, is a
 draft. A subject with no word long enough for the regex matches itself,
 its regex characters escaped. A probe worktree that cannot be removed (a
 file Windows still holds open) is named on stderr and left, so a mint
-that has run for minutes goes on. Run on this repository at 602e517
-(without the self-check, which runs each probe), `fromHistory` found 8
-pull requests with fixes and 13 key entries, 4 of them with a test probe,
-the same as at 75995af; read first-parent only, as the first draft of
-this plan did, it found none. With the self-check, `mint --from-history`
-on a full clone at 602e517 minted 8 and readied 1 (measured, 1,660 s,
-nothing else running): `hist-8743947`, on its one passing entry,
-cb6560e, the guard fix whose test fails at head and passes at the fix,
-with its two siblings dropped (c219b99's test is not at that head;
-f38b985's probe passes there). The other 7 stay drafts: 6 have no entry
-with a test, and the seventh's one entry with a test (a42af3d) fails at
-its fix commit.
+that has run for minutes goes on, and a probe that passes at head is not
+run again at the fix. The miner reads git the same whatever the owner's
+settings: the diff's own flags fix its prefixes and colour, paths print
+unquoted (an accented name is read, a spaced one loses git's trailing
+tab), a file's section starts afresh at each `diff --git` line, a
+`blame.ignoreRevsFile` setting that names a file the repository lacks is
+refused before anything is read (git blame stops on it and no option
+overrides that), and any git failure is a refusal naming git's own first
+line, never a crash. A probe's path is quoted where it needs it. Run on
+this repository at 602e517 (without the self-check, which runs each
+probe), `fromHistory` found 8 pull requests with fixes and 13 key
+entries, 4 of them with a test probe, the same as at 75995af and again
+with this revision's miner (177 s); read
+first-parent only, as the first draft of this plan did, it found none.
+What the self-check readies depends on the machine and the network at
+mint time, since the probes are each fix's own test suite: on a full
+clone at 602e517, `mint --from-history` readied 1 of 8 on the drafting
+machine (1,660 s) and 2 of 8 on the third critique's (1,564 s), the
+second ready one `hist-29c9b71` on a42af3d, a feature ("Ground truth: flag
+showcase branches past 14 days") whose test failed at that head. That is
+why a person approves each one before it is scored.
 
 - [ ] Write the failing tests at the named seams. Append to `scripts/grade.test.mjs`:
 
@@ -1885,23 +2167,32 @@ its fix commit.
 
 // A repo whose main has: base (lines 1 and 2); a merged PR adding a bug as line 3 of lib.mjs, with a test too weak
 // to see it; a fix commit that changes line 3, and line 1 (from base, not the PR), and makes the test see the bug.
-// blame.showRoot is on, as an owner may set it: a root commit's lines must still find no pull request.
-function historyRepo(t) {
+// blame.showRoot is on, as an owner may set it: a root commit's lines must still find no pull request. Each commit
+// is dated a day after the last, so the fix lands a day after the merge on any machine. lib names the library file.
+function historyRepo(t, lib = 'lib.mjs', testFile = 'lib.test.mjs') {
   const dir = tmp(t);
-  const g = (...a) => gitIn(dir, ...a);
+  let day = 0;
+  const g = (...a) => {
+    day++;
+    const when = `2030-01-${String(day).padStart(2, '0')}T00:00:00`;
+    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t', '-c', 'core.autocrlf=false', '-c', 'init.defaultBranch=main', '-C', dir, ...a],
+      { encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when } });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
   g('init', '-q');
   g('config', 'blame.showRoot', 'true');
-  const test = (call, want) => `import { half } from './lib.mjs';\nimport assert from 'node:assert';\nimport { test } from 'node:test';\ntest('half', () => assert.equal(${call}, ${want}));\n`;
-  fs.writeFileSync(path.join(dir, 'lib.mjs'), 'export const add = (a, b) => a + b;\nexport const mul = (a, b) => a * b;\n');
+  const test = (call, want) => `import { half } from './${lib}';\nimport assert from 'node:assert';\nimport { test } from 'node:test';\ntest('half', () => assert.equal(${call}, ${want}));\n`;
+  fs.writeFileSync(path.join(dir, lib), 'export const add = (a, b) => a + b;\nexport const mul = (a, b) => a * b;\n');
   g('add', '-A'); g('commit', '-qm', 'base');
   g('checkout', '-qb', 'pr');
-  fs.appendFileSync(path.join(dir, 'lib.mjs'), 'export const half = (x) => x / 3;\n');
-  fs.writeFileSync(path.join(dir, 'lib.test.mjs'), test('half(0)', 0));
+  fs.appendFileSync(path.join(dir, lib), 'export const half = (x) => x / 3;\n');
+  fs.writeFileSync(path.join(dir, testFile), test('half(0)', 0));
   g('add', '-A'); g('commit', '-qm', 'Add half');
   g('checkout', '-q', 'main');
   g('merge', '-q', '--no-ff', '-m', 'Merge pull request #1 from pr', 'pr');
-  fs.writeFileSync(path.join(dir, 'lib.mjs'), 'export const add = (a, b) => b + a;\nexport const mul = (a, b) => a * b;\nexport const half = (x) => x / 2;\n');
-  fs.writeFileSync(path.join(dir, 'lib.test.mjs'), test('half(4)', 2));
+  fs.writeFileSync(path.join(dir, lib), 'export const add = (a, b) => b + a;\nexport const mul = (a, b) => a * b;\nexport const half = (x) => x / 2;\n');
+  fs.writeFileSync(path.join(dir, testFile), test('half(4)', 2));
   g('add', '-A'); g('commit', '-qm', 'Fix half dividing by three');
   return { dir, g };
 }
@@ -1928,7 +2219,8 @@ test('fromHistory and selfCheck: the fix blames to the PR; the fix\'s test fails
   assert.deepEqual(f.key[0].probe, { kind: 'test', file: 'lib.test.mjs', command: 'node --test lib.test.mjs' });
   assert.deepEqual(G.selfCheck(f, dir), [], 'the PR\'s own weak test passes at head; the fix\'s copy fails there');
   const out = tmp(t);
-  assert.equal(G.writeMinted(f, dir, out).status, 'ready');
+  const minted = G.writeMinted(f, dir, out);
+  assert.deepEqual([minted.status, minted.review], ['ready', 'pending'], 'a ready history fixture is held for review');
   assert.equal(JSON.parse(fs.readFileSync(path.join(out, f.id, 'fixture.json'), 'utf8')).status, 'ready');
   const k = f.key[0].id;
   const broken = { ...f, key: [{ ...f.key[0], match: 'nothing like it' }, { ...f.key[0], id: 'b', locator: { file: 'gone.mjs', lines: [1, 1] } }] };
@@ -2045,19 +2337,67 @@ test('fromHistory: every commit is read; a squash merge is a pull request; a fix
   ]);
 });
 
-test('mint CLI: fixtures mined from history land in grading/local, never beside the shipped ones', (t) => {
+test('mint CLI: fixtures mined from history land in grading/local, held; score refuses one until approve; approve takes only a held ready one', (t) => {
   const h = tmp(t);
   const { dir, g } = historyRepo(t);
   const id = `hist-${g('rev-parse', 'pr').slice(0, 7)}`;
   const r = cli(h, 'mint', '--from-history', dir, '--name', 'local/proj');
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, new RegExp(`ready ${id}: 1 key entries\\nminted: 1, ready: 1`));
-  assert.equal(JSON.parse(fs.readFileSync(path.join(h, 'grading', 'local', id, 'fixture.json'), 'utf8')).status, 'ready');
+  assert.match(r.stdout, new RegExp(`ready \\(held for review\\) ${id}: 1 key entries\\nminted: 1, ready and held for review: 1`));
+  const file = path.join(h, 'grading', 'local', id, 'fixture.json');
+  assert.deepEqual(['status', 'review'].map((k) => JSON.parse(fs.readFileSync(file, 'utf8'))[k]), ['ready', 'pending']);
   assert.ok(!fs.existsSync(path.join(h, 'grading', 'fixtures')));
+  const rep = put(h, 'r.md', '## Major\n\n- dividing by three\n');
+  const held = cli(h, 'score', file, rep);
+  assert.equal(held.status, 2);
+  assert.match(held.stderr, new RegExp(`refused: ${id} is held until a person approves it`));
+  const ok = cli(h, 'approve', file);
+  assert.equal(ok.stdout, `${id}: approved 2030-01-02\n`);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).review, 'approved 2030-01-02');
+  assert.equal(cli(h, 'score', file, rep).status, 0);
+  assert.match(cli(h, 'approve', file).stderr, new RegExp(`refused: ${id} is not a ready fixture held for review`), 'approved once');
+  const draft = put(h, 'd.json', JSON.stringify(fixture({ status: 'draft', review: 'pending' })));
+  assert.equal(cli(h, 'approve', draft).status, 2, 'a draft is never approved');
+});
+
+test('history: a path with a space and an accent, and git settings that change what git prints, mine the same fix', (t) => {
+  const { dir, g } = historyRepo(t, 'my café.mjs', 'my lib.test.mjs');
+  for (const [k, v] of [['diff.noprefix', 'true'], ['color.ui', 'always'], ['diff.mnemonicPrefix', 'true'], ['core.quotePath', 'true']]) g('config', k, v);
+  const [f, ...rest] = G.fromHistory(dir);
+  assert.deepEqual(rest, []);
+  assert.deepEqual([f.key[0].locator, f.key[0].probe.command], [{ file: 'my café.mjs', lines: [3, 3] }, "node --test 'my lib.test.mjs'"]);
+  assert.deepEqual(G.selfCheck(f, dir), [], 'the quoted probe runs');
+  // An ignore-revs file the settings name and the repository lacks stops git blame: refused, not mined as nothing.
+  g('config', 'blame.ignoreRevsFile', '.no-such-file');
+  assert.throws(() => G.fromHistory(dir), (e) => e instanceof G.GradeError && /blame\.ignoreRevsFile names \.no-such-file/.test(e.message));
+  // A folder that is not a repository: git's own words, as a refusal.
+  assert.throws(() => G.fromHistory(tmp(t)), (e) => e instanceof G.GradeError && /^git log in .*: fatal: not a git repository/.test(e.message));
+});
+
+test('selfCheck: an escape fixture\'s test may be new since head; a history fixture\'s may not', (t) => {
+  const { dir, g } = historyRepo(t);
+  const [f] = G.fromHistory(dir);
+  const root = g('rev-list', '--max-parents=0', 'HEAD');
+  assert.deepEqual(G.selfCheck({ ...f, source: 'an escape', head: root }, dir), []);
+  assert.deepEqual(G.selfCheck({ ...f, head: root }, dir), [`${f.key[0].id}: its test lib.test.mjs is not at head`]);
+});
+
+test('fromHistory: a commit made before a pull request landed, on another branch, is no fix of it unless its subject names one', (t) => {
+  const { dir, g } = historyRepo(t);
+  // Undo the fix, then branch from the pull request before its merge, change its line there, and land that later.
+  g('reset', '-q', '--hard', 'HEAD~1');
+  g('checkout', '-q', '-b', 'early', 'pr');
+  fs.writeFileSync(path.join(dir, 'lib.mjs'), 'export const add = (a, b) => a + b;\nexport const mul = (a, b) => a * b;\nexport const half = (x) => x / 4;\n');
+  const when = '2029-12-31T00:00:00';
+  const c = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t', '-C', dir, 'commit', '-qam', 'Quarter half'], { env: { ...process.env, GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when } });
+  assert.equal(c.status, 0, String(c.stderr));
+  g('checkout', '-q', 'main');
+  g('merge', '-q', '--no-ff', '-m', 'Merge pull request #2 from early', 'early');
+  assert.deepEqual(G.fromHistory(dir), []);
 });
 ```
 
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 8 failing of 28, these:
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 11 failing of 35, these:
 
 ```
 ✖ wordsRegex: the two longest words of a subject but stop words, both required, in either order; a subject with none matches itself
@@ -2067,7 +2407,10 @@ test('mint CLI: fixtures mined from history land in grading/local, never beside 
 ✖ probe cleanup: a probe worktree that cannot be removed is named, and the check goes on
 ✖ fromHistory: past the window, only a commit whose subject names a fix is read as one
 ✖ fromHistory: every commit is read; a squash merge is a pull request; a fix in its own pull request is not; a shell test runs in bash; no test, or one new since head, is a draft
-✖ mint CLI: fixtures mined from history land in grading/local, never beside the shipped ones
+✖ mint CLI: fixtures mined from history land in grading/local, held; score refuses one until approve; approve takes only a held ready one
+✖ history: a path with a space and an accent, and git settings that change what git prints, mine the same fix
+✖ selfCheck: an escape fixture's test may be new since head; a history fixture's may not
+✖ fromHistory: a commit made before a pull request landed, on another branch, is no fix of it unless its subject names one
 ```
 
   with errors such as
@@ -2084,7 +2427,15 @@ AssertionError [ERR_ASSERTION]: grade: usage:
 ```js
 // ---- minting
 
-const git = (dir, ...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+// A git command's output. Paths print as they are (a name with an accent is not quoted), and a failure is a refusal
+// naming git's own first line, never a crash.
+const git = (dir, ...args) => {
+  try {
+    return execFileSync('git', ['-c', 'core.quotePath=false', '-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  } catch (e) {
+    throw new GradeError(`git ${args[0]} in ${dir}: ${String(e.stderr ?? '').trim().split('\n')[0] || e.message}`);
+  }
+};
 const gitOk = (dir, ...args) => spawnSync('git', ['-C', dir, ...args], { stdio: 'ignore' }).status === 0;
 // Run a probe's command in a throwaway worktree of repo at rev, with the fix's copy of the probe file put in
 // first (the test the fix added, tried on the code before the fix). True when the command exits 0.
@@ -2102,9 +2453,9 @@ function probePasses(repo, rev, probe, fix) {
     return spawnSync('bash', ['-c', probe.command], { cwd: wt, env, stdio: 'ignore', timeout: 600000 }).status === 0;
   } finally {
     spawnSync('git', ['-C', repo, 'worktree', 'remove', '--force', wt], { stdio: 'ignore' });
-    // A worktree Windows still holds open (EPERM) must not end a mint that has run for minutes: retry, then leave
-    // the folder and say so.
-    try { fs.rmSync(wt, { recursive: true, force: true, maxRetries: 3 }); } catch (e) { console.error(`grade: could not remove ${wt} (${e.code}); delete it by hand`); }
+    // A worktree Windows still holds open (EPERM) must not end a mint that has run for minutes: leave the folder and
+    // say so.
+    try { fs.rmSync(wt, { recursive: true, force: true }); } catch (e) { console.error(`grade: could not remove ${wt} (${e.code}); delete it by hand`); }
   }
 }
 // A minted fixture's self-check, against a local clone, naming every problem: each entry's regex matches the
@@ -2127,30 +2478,42 @@ export function selfCheck(fixture, repoDir) {
     if (e.probe?.kind === 'test') {
       if (history && !gitOk(repoDir, 'cat-file', '-e', `${fixture.head}:${e.probe.file}`)) problems.push(`${e.id}: its test ${e.probe.file} is not at head`);
       if (!e.fix_commit) problems.push(`${e.id}: a test probe needs a fix commit`);
-      else {
-        if (probePasses(repoDir, fixture.head, e.probe, e.fix_commit)) problems.push(`${e.id}: the probe passes at head`);
-        if (!probePasses(repoDir, e.fix_commit, e.probe, null)) problems.push(`${e.id}: the probe fails at the fix commit`);
-      }
+      // A probe that passes at head has failed already: the fix commit's run (minutes, for some suites) is skipped.
+      else if (probePasses(repoDir, fixture.head, e.probe, e.fix_commit)) problems.push(`${e.id}: the probe passes at head`);
+      else if (!probePasses(repoDir, e.fix_commit, e.probe, null)) problems.push(`${e.id}: the probe fails at the fix commit`);
     }
   }
   return problems;
 }
 // Ready when the self-check finds nothing. A fixture mined from history keeps the entries that pass and drops the
 // rest (listed under `dropped`), so one bad sibling never drafts a real fix; it is a draft when none passes, or its
-// head is missing. Any other fixture is a draft on any problem, listed under `self_check`.
+// head is missing. Any other fixture is a draft on any problem, listed under `self_check`. A ready fixture mined
+// from history is held (`review: "pending"`) until a person reads it and runs `approve`: a passing test is the
+// history's reading, and a feature whose test failed at that head passes it too.
 export function writeMinted(fixture, repoDir, outDir) {
   const problems = selfCheck(fixture, repoDir);
   const mine = (e) => problems.some((p) => p.startsWith(`${e.id}: `));
   const whole = problems.some((p) => !fixture.key.some((e) => p.startsWith(`${e.id}: `)));
-  const kept = fixture.source.startsWith(HISTORY_SOURCE) && !whole ? fixture.key.filter((e) => !mine(e)) : [];
+  const history = fixture.source.startsWith(HISTORY_SOURCE);
+  const kept = history && !whole ? fixture.key.filter((e) => !mine(e)) : [];
+  const held = history ? { review: 'pending' } : {};
   const f = kept.length
-    ? { ...fixture, key: kept, status: 'ready', ...(problems.length ? { dropped: problems } : {}) }
-    : { ...fixture, status: problems.length ? 'draft' : 'ready', ...(problems.length ? { self_check: problems } : {}) };
+    ? { ...fixture, key: kept, status: 'ready', ...held, ...(problems.length ? { dropped: problems } : {}) }
+    : { ...fixture, status: problems.length ? 'draft' : 'ready', ...(problems.length ? { self_check: problems } : held) };
   checkFixture(f, f.id);
   const dir = path.join(outDir, f.id);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'fixture.json'), JSON.stringify(f, null, 2) + '\n');
   return f;
+}
+// A person's word that a held fixture's key names real faults: its review becomes "approved <date>". Only a ready
+// fixture that is held can be approved.
+export function approve(file) {
+  const f = readFixture(file);
+  if (f.status !== 'ready' || f.review !== 'pending') throw new GradeError(`refused: ${f.id} is not a ready fixture held for review`);
+  const out = { ...f, review: `approved ${today()}` };
+  fs.writeFileSync(file, JSON.stringify(out, null, 2) + '\n');
+  return out;
 }
 // Two of a subject's longest words, both required in either order: the fix commit's own words, loose enough to
 // match a reviewer who describes the same fault. A subject with no such word matches itself, its regex characters
@@ -2168,9 +2531,18 @@ export function wordsRegex(subject) {
 // pull request when its subject names a fix or it comes within days of that landing. Each such pull request gets a
 // draft-or-ready clearing-review fixture at its head.
 const NAMES_A_FIX = /\bfix(e[sd])?\b/i;
+// A path as a shell word: left bare when it is plain, else single-quoted.
+const shellWord = (p) => (/^[\w./-]+$/.test(p) ? p : `'${p.replace(/'/g, "'\\''")}'`);
 export function fromHistory(repoDir, { base = 'main', days = 30, repoName = repoDir } = {}) {
   const prOf = new Map();
-  for (const l of git(repoDir, 'log', '--first-parent', '--format=%H %ct %P', base).split('\n').filter(Boolean)) {
+  const firstParent = git(repoDir, 'log', '--first-parent', '--format=%H %ct %P', base);
+  // git blame stops on an ignore-revs file that a setting names and the repository lacks, and no option overrides
+  // it: refuse at once rather than skip every commit.
+  const ignore = spawnSync('git', ['-C', repoDir, 'config', '--get-all', 'blame.ignoreRevsFile'], { encoding: 'utf8' }).stdout ?? '';
+  for (const f of ignore.split('\n').filter(Boolean)) {
+    if (!fs.existsSync(path.resolve(repoDir, f))) throw new GradeError(`blame.ignoreRevsFile names ${f}, which ${repoDir} lacks: create it or unset the setting`);
+  }
+  for (const l of firstParent.split('\n').filter(Boolean)) {
     const [m, t, p1, p2] = l.split(' ');
     const pr = p2 ? { m, head: p2, base: p1, t: Number(t) } : { m, head: m, base: p1, t: Number(t) };
     for (const c of p2 ? git(repoDir, 'rev-list', `${p1}..${p2}`).split('\n').filter(Boolean) : [m]) prOf.set(c, pr);
@@ -2181,13 +2553,16 @@ export function fromHistory(repoDir, { base = 'main', days = 30, repoName = repo
   for (const c of commits) {
     if (c.root) continue;
     const named = NAMES_A_FIX.test(c.subject);
-    const diff = git(repoDir, 'diff', '-U0', `${c.h}^`, c.h);
-    let file = null;
     const blamed = new Set();
+    // The diff's own flags, not the owner's settings, fix its prefixes and colour.
+    const diff = git(repoDir, 'diff', '-U0', '--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/', `${c.h}^`, c.h);
+    let file = null;
     for (const line of diff.split('\n')) {
-      const f = /^--- a\/(.*)$/.exec(line);
+      // Each file's section starts afresh (a name git still quotes, one with a quote mark in it, is read as no file);
+      // git ends a path that holds a space with a tab.
+      if (line.startsWith('diff --git ')) { file = null; continue; }
+      const f = /^--- a\/(.*?)\t?$/.exec(line);
       if (f) { file = f[1]; continue; }
-      if (/^--- \/dev\/null/.test(line)) { file = null; continue; }
       const h = /^@@ -(\d+)(?:,(\d+))? /.exec(line);
       if (!h || !file || h[2] === '0') continue;
       const from = Number(h[1]);
@@ -2210,13 +2585,25 @@ export function fromHistory(repoDir, { base = 'main', days = 30, repoName = repo
       const fx = found.get(id) ?? { id, step: 'clearing-review', source: `${HISTORY_SOURCE}: fixes after ${pr.m.slice(0, 7)}`, repo: repoName, head: pr.head, base: pr.base, held_out: [], key: [] };
       fx.key.push({ id: `fix-${c.h.slice(0, 7)}`, class: 'fixed after merge', match: wordsRegex(c.subject), source: c.subject,
         locator: { file: file2, lines: [Number(from), Number(to)] }, fix_commit: c.h,
-        ...(test ? { probe: { kind: 'test', file: test, command: test.endsWith('.sh') ? `bash ${test}` : `node --test ${test}` } } : {}) });
+        ...(test ? { probe: { kind: 'test', file: test, command: test.endsWith('.sh') ? `bash ${shellWord(test)}` : `node --test ${shellWord(test)}` } } : {}) });
       found.set(id, fx);
     }
   }
   return [...found.values()];
 }
 
+```
+
+- [ ] In `scripts/grade.mjs`, insert immediately after
+
+```js
+    if (fixture.status === 'draft') throw new GradeError(`refused: ${fixture.id} is a draft fixture`);
+```
+
+this:
+
+```js
+    if (fixture.review === 'pending') throw new GradeError(`refused: ${fixture.id} is held until a person approves it (grade.mjs approve)`);
 ```
 
 - [ ] In `scripts/grade.mjs`, insert immediately before the line `table(argv) {`:
@@ -2229,8 +2616,8 @@ export function fromHistory(repoDir, { base = 'main', days = 30, repoName = repo
       const repo = opt['from-history'];
       const minted = fromHistory(repo, { base: opt.base ?? 'main', days: Number(opt.days ?? 30), repoName: opt.name ?? repo })
         .map((f) => writeMinted(f, repo, out));
-      for (const f of minted) console.log(`${f.status} ${f.id}: ${f.key.length} key entries${f.self_check ? ` (${f.self_check.join('; ')})` : ''}${f.dropped ? `; dropped: ${f.dropped.join('; ')}` : ''}`);
-      console.log(`minted: ${minted.length}, ready: ${minted.filter((f) => f.status === 'ready').length}`);
+      for (const f of minted) console.log(`${f.status}${f.review === 'pending' ? ' (held for review)' : ''} ${f.id}: ${f.key.length} key entries${f.self_check ? ` (${f.self_check.join('; ')})` : ''}${f.dropped ? `; dropped: ${f.dropped.join('; ')}` : ''}`);
+      console.log(`minted: ${minted.length}, ready and held for review: ${minted.filter((f) => f.status === 'ready').length}`);
       return 0;
     }
     if (pos.length !== 1 || !opt.clone) throw new GradeError(USAGE);
@@ -2240,6 +2627,13 @@ export function fromHistory(repoDir, { base = 'main', days = 30, repoName = repo
     console.log(`${f.status} ${f.id}${f.self_check ? `: ${f.self_check.join('; ')}` : ''}`);
     return f.status === 'ready' ? 0 : 1;
   },
+  approve(argv) {
+    const { pos } = parseArgs(argv, {});
+    if (pos.length !== 1) throw new GradeError(USAGE);
+    const f = approve(pos[0]);
+    console.log(`${f.id}: ${f.review}`);
+    return 0;
+  },
 ```
 
 - [ ] In `scripts/grade.mjs`, insert immediately before the line `grade.mjs table [--since <date>]`;`:
@@ -2247,6 +2641,7 @@ export function fromHistory(repoDir, { base = 'main', days = 30, repoName = repo
 ```js
   grade.mjs mint <fixture.json draft> --clone <repo dir> [--out <dir>]
   grade.mjs mint --from-history <repo dir> [--base <branch>] [--days <n>] [--name <repo>] [--out <dir>]
+  grade.mjs approve <fixture.json>
 ```
 
 - [ ] In `commands/handoff.md`, replace
@@ -2262,45 +2657,33 @@ with
 Run the /reflect routing on this session and apply the findings now (end of session,
 so no confirmation round). Skip if nothing was learned, and say so.
 
-Then mint a grading fixture for each line this session added under `## Escapes`
-(in `~/.claude/COSTS.md`, or `~/.claude/ESCAPES.md` where there is no COSTS.md),
-so the grader learns from every escape without a ruling. An escape of a step the
-grader does not score yet (a simplify pass, a fold) mints nothing; say so in
-State. Otherwise write a draft `fixture.json` to a scratch folder: `id`
-(`esc-<date>-<short name>`), `step` (`clearing-review`, `reading-critique` or
-`executing-critique`), `source` (the Escapes line, verbatim), `repo` (the local
-clone's path), `head` (the commit the step read), `base` (what it read against),
-`held_out` (any example this session wrote from the same escape, as
-`<examples file path>#<ID>`), and one `key` entry: `id`, `class`, `match` (a
-regex that matches the defect as a reviewer would name it, and the Escapes
-line's own words), `locator` (`{"file": <path>, "lines": [a, b]}` at `head`;
-`[0, 0]` for the whole file), `fix_commit` where there is one, and `probe`
-(`{"kind": "test", "file": <the fix's test file>, "command": <its run command>}`)
-where the fix added a test. Then run
+Then mint a grading fixture for each escape record this session added to
+`~/.claude/COSTS.jsonl` (`costs.mjs add --kind escape`), so the grader learns
+from every escape without a ruling. The record's `run` names the run record
+that passed the defect, which gives the `step`, the `repo` tag and `read`
+(the commit or range the step read). An escape whose `run` is not a record's
+id, or whose step the grader does not score (only `clearing-review`,
+`reading-critique` and `executing-critique` are scored), mints nothing; say
+so in State. Otherwise write a draft `fixture.json` to a scratch folder:
+`id` (`esc-<date>-<short name>`), `step` (the run's), `source` (the escape
+record's `note`, verbatim), `repo` (the local clone's path), `head` (the
+run's `read`, or the end of its range), `base` (the start of that range,
+or what the step read against), `held_out` (any example this session wrote
+from the same escape, as `<examples file path>#<ID>`), and one `key` entry:
+`id`, `class`, `match` (a regex that matches the defect as a reviewer would
+name it, and the note's own words), `locator` (`{"file": <path>, "lines":
+[a, b]}` at `head`; `[0, 0]` for the whole file), `fix_commit` where there
+is one, and `probe` (`{"kind": "test", "file": <the fix's test file>,
+"command": <its run command>}`) where the fix added a test. Then run
 `node ~/.claude/scripts/grade.mjs mint <draft> --clone <repo>`: it self-checks
 the fixture and writes it to `~/.claude/grading/local/`, `ready`, or `draft`
 naming what failed (a draft stays out of the table). Name each minted fixture
 and its status in the block's State.
 ```
 
-- [ ] In `commands/reflect.md`, replace
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 35 pass, 0 fail, 0 skipped, of 35.
 
-```md
-- A defect found this session that an earlier step had passed (critique, simplify,
-  clearing review): one line under Escapes in `~/.claude/COSTS.md`, if that file
-  exists.
-```
-
-with
-
-```md
-- A defect found this session that an earlier step had passed (critique, simplify,
-  clearing review): one line under Escapes in `~/.claude/COSTS.md`, or in
-  `~/.claude/ESCAPES.md` where there is no COSTS.md, naming the commit the step
-  read and the fix commit, if any (`/handoff` mints a grading fixture from it).
-```
-
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 28 pass, 0 fail, 0 skipped, of 28.
+- [ ] Run `node audit/self-audit.mjs`; expected: no FAIL line.
 
 - [ ] Mutant runs, one at a time on the full suite with `scripts/guard-oracle.mjs` present, restored after each, under a timeout of 300 s. Each must fail the tests named:
 
@@ -2310,29 +2693,44 @@ with
   - **a missing head is not checked first**: in `scripts/grade.mjs` replace `` if (!gitOk(repoDir, 'cat-file', '-e', `${fixture.head}^{commit}`)) return `` with `if (false) return`; fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft".
   - **a history fixture with no test can be ready**: in `scripts/grade.mjs` replace `` if (history && e.probe?.kind !== 'test') problems.push(`${e.id}: no test probe, which a fixture mined from history needs`); `` with (nothing); fails: "fromHistory: every commit is read; a squash merge is a pull request; a fix in its own pull request is not; a shell test runs in bash; no test, or one new since head, is a draft".
   - **a subject naming no fix drafts its entry**: in `scripts/grade.mjs` replace `if (history && e.probe?.kind !== 'test') problems.push(` with `if (history && (e.probe?.kind !== 'test' || !/\bfix(e[sd])?\b/i.test(words))) problems.push(`; fails: "history readiness: a fix whose subject names no fix is ready on its test alone".
-  - **a test new since head can be ready**: in `scripts/grade.mjs` replace `` if (history && !gitOk(repoDir, 'cat-file', '-e', `${fixture.head}:${e.probe.file}`)) problems.push(`${e.id}: its test ${e.probe.file} is not at head`); `` with (nothing); fails: "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft", "fromHistory: every commit is read; a squash merge is a pull request; a fix in its own pull request is not; a shell test runs in bash; no test, or one new since head, is a draft".
-  - **a failing entry drafts the whole history fixture**: in `scripts/grade.mjs` replace `const kept = fixture.source.startsWith(HISTORY_SOURCE) && !whole ?` with `const kept = false ?`; fails: "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft".
-  - **a missing head keeps every entry**: in `scripts/grade.mjs` replace `HISTORY_SOURCE) && !whole ?` with `HISTORY_SOURCE) ?`; fails: "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft".
+  - **a test new since head can be ready**: in `scripts/grade.mjs` replace `` if (history && !gitOk(repoDir, 'cat-file', '-e', `${fixture.head}:${e.probe.file}`)) problems.push(`${e.id}: its test ${e.probe.file} is not at head`); `` with (nothing); fails: "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft", "fromHistory: every commit is read; a squash merge is a pull request; a fix in its own pull request is not; a shell test runs in bash; no test, or one new since head, is a draft", "selfCheck: an escape fixture's test may be new since head; a history fixture's may not".
+  - **a failing entry drafts the whole history fixture**: in `scripts/grade.mjs` replace `const kept = history && !whole ?` with `const kept = false ?`; fails: "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft".
+  - **a missing head keeps every entry**: in `scripts/grade.mjs` replace `const kept = history && !whole ?` with `const kept = history ?`; fails: "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft".
   - **a probe folder that cannot be removed ends the check**: in `scripts/grade.mjs` replace `` catch (e) { console.error(`grade: could not remove `` with `` catch (e) { throw e; console.error(`grade: could not remove ``; fails: "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on".
-  - **a subject naming a fix counts for nothing**: in `scripts/grade.mjs` replace `const named = NAMES_A_FIX.test(c.subject);` with `const named = false;`; fails: "history readiness: a fix whose subject names no fix is ready on its test alone", "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on", "fromHistory: past the window, only a commit whose subject names a fix is read as one", "mint CLI: fixtures mined from history land in grading/local, never beside the shipped ones".
-  - **a shell test runs under node**: in `scripts/grade.mjs` replace `` ? `bash ${test}` : `` with `` ? `node --test ${test}` : ``; fails: "fromHistory: every commit is read; a squash merge is a pull request; a fix in its own pull request is not; a shell test runs in bash; no test, or one new since head, is a draft".
-  - **no passes-at-head check**: in `scripts/grade.mjs` replace `if (probePasses(repoDir, fixture.head, e.probe, e.fix_commit)) problems.push` with `if (false) problems.push`; fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on".
-  - **no fails-at-fix check**: in `scripts/grade.mjs` replace `if (!probePasses(repoDir, e.fix_commit, e.probe, null)) problems.push` with `if (false) problems.push`; fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on".
-  - **the fix's test is not copied in**: in `scripts/grade.mjs` replace `if (probe.file && fix) {` with `if (false) {`; fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "history readiness: a fix whose subject names no fix is ready on its test alone", "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on", "mint CLI: fixtures mined from history land in grading/local, never beside the shipped ones".
-  - **the probe keeps NODE_TEST_CONTEXT**: in `scripts/grade.mjs` replace `delete env.NODE_TEST_CONTEXT;` with (nothing); fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "history readiness: a fix whose subject names no fix is ready on its test alone", "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on", "mint CLI: fixtures mined from history land in grading/local, never beside the shipped ones".
+  - **a subject naming a fix counts for nothing**: in `scripts/grade.mjs` replace `const named = NAMES_A_FIX.test(c.subject);` with `const named = false;`; fails: "fromHistory: past the window, only a commit whose subject names a fix is read as one".
+  - **a shell test runs under node**: in `scripts/grade.mjs` replace `` ? `bash ${shellWord(test)}` : `` with `` ? `node --test ${shellWord(test)}` : ``; fails: "fromHistory: every commit is read; a squash merge is a pull request; a fix in its own pull request is not; a shell test runs in bash; no test, or one new since head, is a draft".
+  - **no passes-at-head check**: in `scripts/grade.mjs` replace `else if (probePasses(repoDir, fixture.head, e.probe, e.fix_commit)) problems.push` with `else if (false) problems.push`; fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on".
+  - **no fails-at-fix check**: in `scripts/grade.mjs` replace `else if (!probePasses(repoDir, e.fix_commit, e.probe, null)) problems.push` with `else if (false) problems.push`; fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on".
+  - **the fix's test is not copied in**: in `scripts/grade.mjs` replace `if (probe.file && fix) {` with `if (false) {`; fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "history readiness: a fix whose subject names no fix is ready on its test alone", "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on", "mint CLI: fixtures mined from history land in grading/local, held; score refuses one until approve; approve takes only a held ready one", "history: a path with a space and an accent, and git settings that change what git prints, mine the same fix".
+  - **the probe keeps NODE_TEST_CONTEXT**: in `scripts/grade.mjs` replace `delete env.NODE_TEST_CONTEXT;` with (nothing); fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "history readiness: a fix whose subject names no fix is ready on its test alone", "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on", "mint CLI: fixtures mined from history land in grading/local, held; score refuses one until approve; approve takes only a held ready one", "history: a path with a space and an accent, and git settings that change what git prints, mine the same fix", "selfCheck: an escape fixture's test may be new since head; a history fixture's may not".
   - **a squash merge is no pull request**: in `scripts/grade.mjs` replace `: [m]) prOf.set(c, pr);` with `: []) prOf.set(c, pr);`; fails: "fromHistory: every commit is read; a squash merge is a pull request; a fix in its own pull request is not; a shell test runs in bash; no test, or one new since head, is a draft".
   - **only first-parent commits are read**: in `scripts/grade.mjs` replace `'log', '--no-merges', '--format=%H %ct %P%x09%s', base` with `'log', '--first-parent', '--no-merges', '--format=%H %ct %P%x09%s', base`; fails: "fromHistory: every commit is read; a squash merge is a pull request; a fix in its own pull request is not; a shell test runs in bash; no test, or one new since head, is a draft".
-  - **a root commit is read as a fix**: in `scripts/grade.mjs` replace `if (c.root) continue;` with (nothing); fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "history readiness: a fix whose subject names no fix is ready on its test alone", "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on", "fromHistory: past the window, only a commit whose subject names a fix is read as one", "fromHistory: every commit is read; a squash merge is a pull request; a fix in its own pull request is not; a shell test runs in bash; no test, or one new since head, is a draft", "mint CLI: fixtures mined from history land in grading/local, never beside the shipped ones".
-  - **blame shows root commits**: in `scripts/grade.mjs` replace `'-c', 'blame.showRoot=false',` with (nothing); fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "history readiness: a fix whose subject names no fix is ready on its test alone", "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on", "fromHistory: past the window, only a commit whose subject names a fix is read as one", "mint CLI: fixtures mined from history land in grading/local, never beside the shipped ones".
+  - **a root commit is read as a fix**: in `scripts/grade.mjs` replace `if (c.root) continue;` with (nothing); fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "history readiness: a fix whose subject names no fix is ready on its test alone", "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on", "fromHistory: past the window, only a commit whose subject names a fix is read as one", "fromHistory: every commit is read; a squash merge is a pull request; a fix in its own pull request is not; a shell test runs in bash; no test, or one new since head, is a draft", "mint CLI: fixtures mined from history land in grading/local, held; score refuses one until approve; approve takes only a held ready one", "history: a path with a space and an accent, and git settings that change what git prints, mine the same fix", "selfCheck: an escape fixture's test may be new since head; a history fixture's may not", "fromHistory: a commit made before a pull request landed, on another branch, is no fix of it unless its subject names one".
+  - **blame shows root commits**: in `scripts/grade.mjs` replace `'-c', 'blame.showRoot=false',` with (nothing); fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "history readiness: a fix whose subject names no fix is ready on its test alone", "history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft", "probe cleanup: a probe worktree that cannot be removed is named, and the check goes on", "fromHistory: past the window, only a commit whose subject names a fix is read as one", "mint CLI: fixtures mined from history land in grading/local, held; score refuses one until approve; approve takes only a held ready one", "history: a path with a space and an accent, and git settings that change what git prints, mine the same fix".
   - **a fix in its own pull request counts**: in `scripts/grade.mjs` replace `if (!pr || pr === prOf.get(c.h) || mine.has(pr)) continue;` with `if (!pr || mine.has(pr)) continue;`; fails: "fromHistory: every commit is read; a squash merge is a pull request; a fix in its own pull request is not; a shell test runs in bash; no test, or one new since head, is a draft".
   - **the window is ignored**: in `scripts/grade.mjs` replace `if (named || (c.t > pr.t && c.t - pr.t <= days * 86400)) mine.set(pr, b);` with `if (named || c.t > pr.t) mine.set(pr, b);`; fails: "fromHistory: past the window, only a commit whose subject names a fix is read as one".
-  - **mint writes beside the shipped fixtures**: in `scripts/grade.mjs` replace `const out = opt.out ?? localDir();` with `const out = opt.out ?? path.join(home(), 'grading', 'fixtures');`; fails: "mint CLI: fixtures mined from history land in grading/local, never beside the shipped ones".
+  - **mint writes beside the shipped fixtures**: in `scripts/grade.mjs` replace `const out = opt.out ?? localDir();` with `const out = opt.out ?? path.join(home(), 'grading', 'fixtures');`; fails: "mint CLI: fixtures mined from history land in grading/local, held; score refuses one until approve; approve takes only a held ready one".
+  - **an escape fixture's test must be at head too**: in `scripts/grade.mjs` replace `` if (history && !gitOk(repoDir, 'cat-file', '-e', `${fixture.head}:${e.probe.file}`)) `` with `` if (!gitOk(repoDir, 'cat-file', '-e', `${fixture.head}:${e.probe.file}`)) ``; fails: "selfCheck: an escape fixture's test may be new since head; a history fixture's may not".
+  - **the window counts commits before the landing**: in `scripts/grade.mjs` replace `c.t > pr.t && c.t - pr.t <=` with `c.t - pr.t <=`; fails: "fromHistory: a commit made before a pull request landed, on another branch, is no fix of it unless its subject names one".
+  - **a ready history fixture is not held**: in `scripts/grade.mjs` replace `const held = history ? { review: 'pending' } : {};` with `const held = {};`; fails: "fromHistory and selfCheck: the fix blames to the PR; the fix's test fails at the PR head and passes at the fix; every problem is named", "mint CLI: fixtures mined from history land in grading/local, held; score refuses one until approve; approve takes only a held ready one".
+  - **a held fixture is scored**: in `scripts/grade.mjs` replace `if (fixture.review === 'pending') throw` with `if (false) throw`; fails: "mint CLI: fixtures mined from history land in grading/local, held; score refuses one until approve; approve takes only a held ready one".
+  - **approve takes a draft**: in `scripts/grade.mjs` replace `if (f.status !== 'ready' || f.review !== 'pending')` with `if (f.review !== 'pending')`; fails: "mint CLI: fixtures mined from history land in grading/local, held; score refuses one until approve; approve takes only a held ready one".
+  - **approve takes an approved fixture**: in `scripts/grade.mjs` replace `if (f.status !== 'ready' || f.review !== 'pending')` with `if (f.status !== 'ready')`; fails: "mint CLI: fixtures mined from history land in grading/local, held; score refuses one until approve; approve takes only a held ready one".
+  - **git quotes an accented path**: in `scripts/grade.mjs` replace `['-c', 'core.quotePath=false', '-C', dir, ...args]` with `['-C', dir, ...args]`; fails: "history: a path with a space and an accent, and git settings that change what git prints, mine the same fix".
+  - **diff prefixes follow the settings**: in `scripts/grade.mjs` replace `'--src-prefix=a/', '--dst-prefix=b/',` with (nothing); fails: "history: a path with a space and an accent, and git settings that change what git prints, mine the same fix".
+  - **diff colour follows the settings**: in `scripts/grade.mjs` replace `'diff', '-U0', '--no-color',` with `'diff', '-U0',`; fails: "history: a path with a space and an accent, and git settings that change what git prints, mine the same fix".
+  - **a spaced path keeps git's tab**: in `scripts/grade.mjs` replace `/^--- a\/(.*?)\t?$/` with `/^--- a\/(.*)$/`; fails: "history: a path with a space and an accent, and git settings that change what git prints, mine the same fix".
+  - **a probe's path is not quoted**: in `scripts/grade.mjs` replace `` : `node --test ${shellWord(test)}` `` with `` : `node --test ${test}` ``; fails: "history: a path with a space and an accent, and git settings that change what git prints, mine the same fix".
+  - **a missing ignore-revs file is not refused**: in `scripts/grade.mjs` replace `if (!fs.existsSync(path.resolve(repoDir, f))) throw new GradeError(` with `if (false) throw new GradeError(`; fails: "history: a path with a space and an accent, and git settings that change what git prints, mine the same fix".
+  - **a git failure crashes**: in `scripts/grade.mjs` replace `` throw new GradeError(`git ${args[0]} in ${dir}: `` with `` throw e; throw new GradeError(`git ${args[0]} in ${dir}: ``; fails: "history: a path with a space and an accent, and git settings that change what git prints, mine the same fix".
 
 - [ ] Commit: "Grade: mint fixtures from escapes and from history"; the
   body says a fixture that fails its self-check is kept as a draft and
   stays out of the table, that a history entry needs a test at head that
-  fails there and passes at its fix and is dropped without one, and that
-  minted fixtures land in `~/.claude/grading/local/`.
+  fails there and passes at its fix and is dropped without one, that a
+  ready history fixture is held until `approve`, that `/handoff` mints
+  from the session's escape records, and that minted fixtures land in
+  `~/.claude/grading/local/`.
 
 ### T6: citations and re-asks
 
@@ -2388,7 +2786,7 @@ test('reasks: both ledger forms, dated on or after since', () => {
 });
 ```
 
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 2 failing of 30, these:
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 2 failing of 37, these:
 
 ```
 ✖ citations: an ID counts for the one loaded file defining it; two loaded files sharing it is ambiguous
@@ -2544,7 +2942,9 @@ with
   `Re-asked: <ID>` naming the earlier entry (`/grade term` counts them).
 ```
 
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 30 pass, 0 fail, 0 skipped, of 30.
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 37 pass, 0 fail, 0 skipped, of 37.
+
+- [ ] Run `node audit/self-audit.mjs`; expected: no FAIL line.
 
 - [ ] Mutant runs, one at a time on the full suite with `scripts/guard-oracle.mjs` present, restored after each, under a timeout of 300 s. Each must fail the tests named:
 
@@ -2555,67 +2955,44 @@ with
   body says an uncited example is listed for `/reflect`, never retired by
   the script, and names the three skills that now write `Re-asked:`.
 
-### T7: field recall and perturb rows
+### T7: perturb rows and field recall
 
 **Depends on:** T6
 **Files:** modify `scripts/grade.mjs`, `skills/perturb/SKILL.md` (Work,
-the mining bullet); test `scripts/grade.test.mjs`
-**Seams:** `stepOf(words)`, `fieldRecall(costs, since)`, `perturbRow(report, prs, branch)`; the CLI `field` and `perturb`
-**Interfaces:** produces `fieldRecall -> {steps: {<step>: {findings, escapes, recall}}, tags: {<tag>: {<step>: ...}}, unread}`,
-`perturbRow -> {branch, pieces, merged, closed, open, unmined}`
-**Verify:** `node --test scripts/grade.test.mjs`
+the mining bullet), `scripts/costs.mjs` (`table`); test
+`scripts/grade.test.mjs`, `scripts/costs.test.mjs`
+**Seams:** `perturbRow(report, prs, branch)`; the CLI `perturb`;
+`costs.mjs`'s `table` and its CLI
+**Interfaces:** produces `perturbRow -> {branch, pieces, merged, closed, open, unmined}`;
+`table`'s output gains a last column, `Recall`
+**Verify:** `node --test scripts/grade.test.mjs`, then
+`node --test scripts/costs.test.mjs`
 
-An escape takes the repo tag of the review lines its step names by date,
-when they share one; else the one tag its own text names as a word; else
-`?`. With no `COSTS.md`, `field` reads `ESCAPES.md` and reports the
-escapes alone, with no recall. `perturb` takes a branch as a remote's copy
-too (`origin/showcase/...`) and matches pull requests by the branch's own
-name. Its caller is `/perturb`'s mining step, as the owner ruled: mining
-happens in a fresh session that does not load `/perturb`, so the skill
-has its closing block's task carry the one command, run once when the
-branch is mined (the table sums a branch's rows); nothing else in mining
-changes. Run on the maintainer's `COSTS.md` on 2026-11-27 (after the grading
-plan's second executing critique was logged), `field` read:
-executing-critique 94 findings and 4 escapes (0.96), clearing-review 79
-and 0 (1.00), task-review 221 and 0 (1.00), reading-critique 82 and 1
-(0.99), with 55 review lines and 3 escapes listed as unread; by tag, 3 of
-the 4 executing-critique escapes fall to `kymograph`, and the other two
-escapes to `?`. The clearing review's 1.00 sits beside PR 13's replayed
-round 1 at 3 of 12: a round that misses what the next round finds is not
-logged as an escape, so field recall is a ceiling, read beside the
-fixtures, never alone.
+`perturb` takes a branch as a remote's copy too (`origin/showcase/...`)
+and matches pull requests by the branch's own name. Its caller is
+`/perturb`'s mining step, as the owner ruled: mining happens in a fresh
+session that does not load `/perturb`, so the skill has its closing
+block's task carry the one command, run once when the branch is mined
+(the table sums a branch's rows); nothing else in mining changes.
+
+Field recall is the owner's ruling: `costs.mjs table` already counts each
+step's findings (from its run records' `findings`) and escapes (each
+escape record on the step of the run it names), so it gains a `Recall`
+column, the findings but nits over those findings and the escapes, and
+the grader keeps no reader of its own. A step none of whose runs in range
+recorded findings shows `-`, since nothing there says how many it found;
+so does a step with neither findings nor escapes. Recall is a ceiling: a
+round that misses what the next round finds is never recorded as an
+escape (PR 13's clearing round 1 scored 3 of 12 replayed, when the free-text
+log of the time counted clearing review at 79 findings and no escapes), so
+`/grade term` shows it beside the fixtures' recall, never alone. The
+costs suite's four exact tables gain the column; one new test pins its
+rules.
 
 - [ ] Write the failing tests at the named seams. Append to `scripts/grade.test.mjs`:
 
 ```js
-// ---- T7: field recall and perturb
-
-test('fieldRecall: findings per step and per repo tag without nits, escapes by step words, date and name, unreadable lines listed', () => {
-  const costs = [
-    '# Agent costs', '',
-    '- [alpha] 2030-01-02, clearing review (PR 1), 1,000 tokens. NOT CLEARED: 1 blocker, 2 major, 3 minor, 9 nit.', '',
-    '- [alpha] 2030-01-03, clearing review round 2 (PR 1), CLEARED: 0 blocker, 0 major, 1 minor.', '',
-    '- [beta] 2030-01-03, clearing review (PR 9), CLEARED: 0 blocker, 2 major, 0 minor.', '',
-    '- [beta] 2030-01-03, executing critique pass 1, found things', '',
-    '- [beta] 2030-01-03, build implementer T1, 5 major mentioned but not a review', '',
-    '## Escapes', '', 'Header text.', '',
-    '- 2030-01-02; an early defect; step: the 2030-01-02 clearing review; a miss.',
-    '- 2030-01-04; a defect; found by x; step:\n  the 2030-01-02 clearing review; a miss.',
-    '- 2030-01-05; another; step: fold 1; contract gap.',
-    '- 2030-01-05; a third; step: the 2030-01-03 clearing review, which two repos ran that day; a miss.',
-    '- 2030-01-05; a fourth, in beta-notes and beta; step: the clearing review of PR 9; a miss.', '',
-    '## Stuck', '', '- 2030-01-06; step: clearing review; not an escape',
-  ].join('\n');
-  const r = G.fieldRecall(costs);
-  assert.deepEqual(r.steps, { 'clearing-review': { findings: 9, escapes: 4, recall: 9 / 13 } });
-  assert.deepEqual(r.tags, {
-    alpha: { 'clearing-review': { findings: 7, escapes: 2, recall: 7 / 9 } },
-    beta: { 'clearing-review': { findings: 2, escapes: 1, recall: 2 / 3 } },
-    '?': { 'clearing-review': { findings: 0, escapes: 1, recall: 0 } },
-  });
-  assert.deepEqual(r.unread, ['[beta] 2030-01-03, executing critique pass 1', 'escape 2030-01-05, step: fold 1']);
-  assert.deepEqual(G.fieldRecall(costs, '2030-01-03').steps['clearing-review'], { findings: 3, escapes: 3, recall: 0.5 });
-});
+// ---- T7: perturb rows
 
 test('perturbRow: section 5 rows against PRs naming the branch', () => {
   const report = '# R\n\n## 5. Mineable pieces\n\n| Piece | Cost |\n|---|---|\n| a | 1 |\n| b | 2 |\n| c | 3 |\n\n## 6. Bets\n\n| x | y |\n';
@@ -2638,98 +3015,25 @@ test('perturb CLI: a remote\'s copy of the branch is matched by the branch\'s ow
   const [row] = G.readRows(h);
   assert.deepEqual([row.branch, row.merged], ['showcase/s', 1]);
 });
-
-test('field CLI: reads COSTS.md, per step and per tag; with only ESCAPES.md, the escapes alone and no recall', (t) => {
-  const h = tmp(t);
-  put(h, 'ESCAPES.md', '# Escapes\n\n## Escapes\n\n- 2030-01-04; a defect; step: the 2030-01-02 clearing review; a miss.\n');
-  const alone = cli(h, 'field').stdout;
-  assert.match(alone, /^clearing-review: 1 escapes$/m);
-  assert.doesNotMatch(alone, /recall/);
-  assert.equal(G.readRows(h)[0].steps['clearing-review'].recall, null);
-  put(h, 'COSTS.md', '# Agent costs\n\n- [p] 2030-01-02, clearing review, 1 major.\n\n## Escapes\n\n');
-  const both = cli(h, 'field').stdout;
-  assert.match(both, /^clearing-review: 1 findings, 0 escapes, recall 1\.00$/m);
-  assert.match(both, /^ {2}\[p\] clearing-review: 1 findings, 0 escapes, recall 1\.00$/m);
-});
 ```
 
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 4 failing of 34, these:
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 2 failing of 39, these:
 
 ```
-✖ fieldRecall: findings per step and per repo tag without nits, escapes by step words, date and name, unreadable lines listed
 ✖ perturbRow: section 5 rows against PRs naming the branch
 ✖ perturb CLI: a remote's copy of the branch is matched by the branch's own name
-✖ field CLI: reads COSTS.md, per step and per tag; with only ESCAPES.md, the escapes alone and no recall
 ```
 
   with errors such as
 
 ```
-TypeError: G.fieldRecall is not a function
 TypeError: G.perturbRow is not a function
 AssertionError [ERR_ASSERTION]: grade: usage:
-AssertionError [ERR_ASSERTION]: The input did not match the regular expression /^clearing-review: 1 escapes$/m. Input:
 ```
 
 - [ ] In `scripts/grade.mjs`, insert immediately before the line `// ---- command line`:
 
 ```js
-// ---- field recall
-
-// Which step a COSTS.md line or Escapes line is about, from its words.
-export function stepOf(words) {
-  const w = words.toLowerCase();
-  if (/clearing/.test(w)) return 'clearing-review';
-  if (/executing critique/.test(w)) return 'executing-critique';
-  if (/simplify/.test(w)) return 'simplify';
-  if (/task review/.test(w)) return 'task-review';
-  if (/reading critique|reading review/.test(w)) return 'reading-critique';
-  return null;
-}
-// From COSTS.md: findings each review line names (blocker, major and minor; nits left out) beside the Escapes
-// lines naming that step, per step and per repo tag (the "[tag]" a review line starts with). An escape takes the
-// tag of the review lines its step names by date, when they share one; else the one tag, of those or of all, that
-// its own text names as a word; else "?". A review line with no counts it can read is listed, not guessed.
-export function fieldRecall(costs, since = '0000-00-00') {
-  const [agents, escapes = ''] = costs.split(/^## Escapes\s*$/m);
-  const bullets = (text) => text.split(/\n(?=- )/).filter((b) => b.startsWith('- '));
-  const steps = {};
-  const tags = {};
-  const unread = [];
-  const tagsOf = new Map();
-  const known = new Set();
-  const cell = (o, step) => (o[step] ??= { findings: 0, escapes: 0, recall: null });
-  const add = (tag, step, what, n) => { cell(steps, step)[what] += n; cell(tags[tag] ??= {}, step)[what] += n; };
-  for (const b of bullets(agents)) {
-    const m = /^- \[([^\]]+)\] (\d{4}-\d{2}-\d{2}), ([^(,]*)/.exec(b);
-    if (!m) continue;
-    known.add(m[1]);
-    const step = stepOf(m[3]);
-    if (!step) continue;
-    const k = `${m[2]} ${step}`;
-    if (!tagsOf.has(k)) tagsOf.set(k, new Set());
-    tagsOf.get(k).add(m[1]);
-    if (m[2] < since) continue;
-    const n = (word) => [...b.matchAll(new RegExp(`(\\d+) ${word}s?\\b`, 'g'))].reduce((a, x) => a + Number(x[1]), 0);
-    if (!/\d+ (blocker|major|minor)s?\b/.test(b)) { unread.push(`[${m[1]}] ${m[2]}, ${m[3].replace(/\s+/g, ' ').trim()}`); continue; }
-    add(m[1], step, 'findings', n('blocker') + n('major') + n('minor'));
-  }
-  for (const b of bullets(escapes.split(/^## /m)[0])) {
-    const date = /^- (\d{4}-\d{2}-\d{2})/.exec(b)?.[1];
-    if (!date || date < since) continue;
-    const words = (/step:\s*([^;]*)/.exec(b)?.[1] ?? '').replace(/\s+/g, ' ').trim();
-    const step = stepOf(words);
-    if (!step) { unread.push(`escape ${date}, step: ${words || '(none named)'}`); continue; }
-    const dated = tagsOf.get(`${/\d{4}-\d{2}-\d{2}/.exec(words)?.[0]} ${step}`);
-    const named = [...(dated ?? known)].filter((t) => new RegExp(`(^|[^\\w-])${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\w-]|$)`, 'i').test(b));
-    add(dated?.size === 1 ? [...dated][0] : named.length === 1 ? named[0] : '?', step, 'escapes', 1);
-  }
-  for (const v of [...Object.values(steps), ...Object.values(tags).flatMap((t) => Object.values(t))]) {
-    v.recall = v.findings + v.escapes ? v.findings / (v.findings + v.escapes) : null;
-  }
-  return { steps, tags, unread };
-}
-
 // ---- perturb
 
 // A mined showcase branch: the rows of its report's section 5 table against the pull requests whose body names
@@ -2748,21 +3052,6 @@ export function perturbRow(report, prs, branch) {
 - [ ] In `scripts/grade.mjs`, insert immediately before the line `table(argv) {`:
 
 ```js
-  field(argv) {
-    const { pos, opt } = parseArgs(argv, { since: 1 });
-    // An adopter with no costs log keeps escapes alone in ESCAPES.md (setup writes it); field reads that instead
-    // and reports the escapes alone, since it holds no findings to set them against.
-    const costs = path.join(home(), 'COSTS.md');
-    const alone = !pos[0] && !fs.existsSync(costs);
-    const r = fieldRecall(read(pos[0] ?? (alone ? path.join(home(), 'ESCAPES.md') : costs)), opt.since);
-    if (alone) for (const v of [...Object.values(r.steps), ...Object.values(r.tags).flatMap((t) => Object.values(t))]) v.recall = null;
-    const line = (v) => (alone ? `${v.escapes} escapes` : `${v.findings} findings, ${v.escapes} escapes, recall ${v.recall === null ? '-' : v.recall.toFixed(2)}`);
-    for (const [k, v] of Object.entries(r.steps)) console.log(`${k}: ${line(v)}`);
-    for (const [tag, s] of Object.entries(r.tags)) for (const [k, v] of Object.entries(s)) console.log(`  [${tag}] ${k}: ${line(v)}`);
-    for (const u of r.unread) console.log(`unread: ${u}`);
-    appendRow({ kind: 'field', since: opt.since ?? null, escapes_alone: alone, ...r });
-    return 0;
-  },
   perturb(argv) {
     const { pos, opt } = parseArgs(argv, { repo: 1, prs: 1 });
     if (pos.length !== 1) throw new GradeError(USAGE);
@@ -2782,7 +3071,6 @@ export function perturbRow(report, prs, branch) {
 - [ ] In `scripts/grade.mjs`, insert immediately before the line `grade.mjs table [--since <date>]`;`:
 
 ```js
-  grade.mjs field [--since <date>] [<COSTS.md>]
   grade.mjs perturb <showcase branch> [--repo <dir>] [--prs <gh JSON file>]
 ```
 
@@ -2804,45 +3092,207 @@ with
   section 5 pieces against the pull requests whose body names the branch).
 ```
 
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 34 pass, 0 fail, 0 skipped, of 34.
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 39 pass, 0 fail, 0 skipped, of 39.
+
+- [ ] Write the failing tests at the named seams. In `scripts/costs.test.mjs`, replace
+
+```js
+    '| Step | Runs | Fresh | Min | Median | Max | Tokens | Findings | Escapes |',
+    '|---|---|---|---|---|---|---|---|---|',
+    '| draft | 1 | 1 | 555 | 555 | 555 | 555 | - | 1 |',
+    '| implement | 3 | 2 | 100,000 | 200,000 | 300,000 | 450,002 | major 3 (150,001 each), minor 4 (112,501 each), nit 0 | 2 |',
+    '| clearing-review | 1 | 0 | - | - | - | 80,000 | - | 1 |',
+```
+
+with
+
+```js
+    '| Step | Runs | Fresh | Min | Median | Max | Tokens | Findings | Escapes | Recall |',
+    '|---|---|---|---|---|---|---|---|---|---|',
+    '| draft | 1 | 1 | 555 | 555 | 555 | 555 | - | 1 | - |',
+    '| implement | 3 | 2 | 100,000 | 200,000 | 300,000 | 450,002 | major 3 (150,001 each), minor 4 (112,501 each), nit 0 | 2 | 0.78 |',
+    '| clearing-review | 1 | 0 | - | - | - | 80,000 | - | 1 | - |',
+```
+
+- [ ] In `scripts/costs.test.mjs`, replace
+
+```js
+    '| implement | 2 | 1 | 300,000 | 300,000 | 300,000 | 350,002 | major 1 (350,002 each), minor 4 (87,501 each) | 1 |',
+    '| clearing-review | 1 | 0 | - | - | - | 80,000 | - | 0 |',
+```
+
+with
+
+```js
+    '| implement | 2 | 1 | 300,000 | 300,000 | 300,000 | 350,002 | major 1 (350,002 each), minor 4 (87,501 each) | 1 | 0.83 |',
+    '| clearing-review | 1 | 0 | - | - | - | 80,000 | - | 0 | - |',
+```
+
+- [ ] In `scripts/costs.test.mjs`, replace
+
+```js
+    '| Step | Runs | Fresh | Min | Median | Max | Tokens | Findings | Escapes |',
+    '|---|---|---|---|---|---|---|---|---|',
+    '| draft | 0 | 0 | - | - | - | 0 | - | 1 |',
+```
+
+with
+
+```js
+    '| Step | Runs | Fresh | Min | Median | Max | Tokens | Findings | Escapes | Recall |',
+    '|---|---|---|---|---|---|---|---|---|---|',
+    '| draft | 0 | 0 | - | - | - | 0 | - | 1 | - |',
+```
+
+- [ ] In `scripts/costs.test.mjs`, replace
+
+```js
+    '| Step | Runs | Fresh | Min | Median | Max | Tokens | Findings | Escapes |',
+    '|---|---|---|---|---|---|---|---|---|',
+    '| implement | 1 | 1 | 100 | 100 | 100 | 100 | - | 2 |',
+```
+
+with
+
+```js
+    '| Step | Runs | Fresh | Min | Median | Max | Tokens | Findings | Escapes | Recall |',
+    '|---|---|---|---|---|---|---|---|---|---|',
+    '| implement | 1 | 1 | 100 | 100 | 100 | 100 | - | 2 | - |',
+```
+
+- [ ] In `scripts/costs.test.mjs`, replace
+
+```js
+test('6.5: similar and table skip a line that is not a valid record and say so, unless a later line supersedes it', (t) => {
+```
+
+with
+
+```js
+test('6.4: recall is the findings but nits over those and the escapes, shown only where a run of the step recorded its findings', (t) => {
+  const dir = folder(t);
+  write(dir, [
+    run('0001', '2030-01-10', 100, { step: 'clearing-review', read: 'abc', findings: { major: 1, nit: 5 } }),
+    escape({ id: '2030-01-11-e001', date: '2030-01-11', run: '2030-01-10-0001' }),
+    run('0002', '2030-01-10', 100, { step: 'task-review', read: 'abc', findings: { nit: 3 } }),
+    run('0003', '2030-01-10', 100, { step: 'simplify', read: 'abc' }),
+    escape({ id: '2030-01-11-e002', date: '2030-01-11', run: '2030-01-10-0003' }),
+  ]);
+  const row = (step) => C.table(at(dir)).out.split('\n').find((r) => r.startsWith(`| ${step} |`));
+  assert.match(row('clearing-review'), / \| 1 \| 0\.50 \|$/);
+  assert.match(row('task-review'), / \| 0 \| - \|$/);
+  assert.match(row('simplify'), / \| 1 \| - \|$/);
+});
+
+test('6.5: similar and table skip a line that is not a valid record and say so, unless a later line supersedes it', (t) => {
+```
+
+- [ ] Run `node --test scripts/costs.test.mjs`; expected: 4 failing of 40, these:
+
+```
+✖ 6.4: table prints every column per step, the totals and the unlinked escapes
+✖ 6.4: the date range is inclusive at both ends; an escape in range counts on its run step, whatever the run date
+✖ 6.4: recall is the findings but nits over those and the escapes, shown only where a run of the step recorded its findings
+✖ 4.4: a void drops its target and counts as nothing: no run, escape, row, total, list or skipped line; an escape naming a voided run still counts on its step
+```
+
+  with errors such as
+
+```
+AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+AssertionError [ERR_ASSERTION]: The input did not match the regular expression / \| 1 \| 0\.50 \|$/. Input:
+AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+```
+
+- [ ] In `scripts/costs.mjs`, replace
+
+```js
+// The per-step table a periodic review reads: runs, the spread of fresh runs, tokens, findings, escapes. An escape
+// counts on the step of the run it names, whatever that run's date and whether or not it was superseded.
+```
+
+with
+
+```js
+// The per-step table a periodic review reads: runs, the spread of fresh runs, tokens, findings, escapes, and recall.
+// An escape counts on the step of the run it names, whatever that run's date and whether or not it was superseded.
+// Recall is field recall: the findings (every grade but nits) over those findings and the escapes, shown only when
+// a run of the step in range recorded its findings. It is a ceiling: a miss the next round finds is no escape.
+```
+
+- [ ] In `scripts/costs.mjs`, replace
+
+```js
+    rows.push(`| ${step} | ${mine.length} | ${fresh.length} | ${s ? num(s.min) : '-'} | ${s ? num(s.median) : '-'} | ${s ? num(s.max) : '-'} | ${num(tokens)} | ${findings} | ${escaped} |`);
+  }
+  const out = [
+    '| Step | Runs | Fresh | Min | Median | Max | Tokens | Findings | Escapes |',
+    '|---|---|---|---|---|---|---|---|---|',
+```
+
+with
+
+```js
+    const found = [...grades].filter(([g]) => !/^nits?$/.test(g)).reduce((sum, [, n]) => sum + n, 0);
+    const recall = mine.some((r) => r.findings) && found + escaped ? (found / (found + escaped)).toFixed(2) : '-';
+    rows.push(`| ${step} | ${mine.length} | ${fresh.length} | ${s ? num(s.min) : '-'} | ${s ? num(s.median) : '-'} | ${s ? num(s.max) : '-'} | ${num(tokens)} | ${findings} | ${escaped} | ${recall} |`);
+  }
+  const out = [
+    '| Step | Runs | Fresh | Min | Median | Max | Tokens | Findings | Escapes | Recall |',
+    '|---|---|---|---|---|---|---|---|---|---|',
+```
+
+- [ ] Run `node --test scripts/costs.test.mjs`; expected: 40 pass, 0 fail, 0 skipped, of 40.
+
+- [ ] Run `node audit/self-audit.mjs`; expected: no FAIL line.
 
 - [ ] Mutant runs, one at a time on the full suite with `scripts/guard-oracle.mjs` present, restored after each, under a timeout of 300 s. Each must fail the tests named:
 
-  - **nits are counted**: in `scripts/grade.mjs` replace `add(m[1], step, 'findings', n('blocker') + n('major') + n('minor'));` with `add(m[1], step, 'findings', n('blocker') + n('major') + n('minor') + n('nit'));`; fails: "fieldRecall: findings per step and per repo tag without nits, escapes by step words, date and name, unreadable lines listed".
-  - **escapes ignore since**: in `scripts/grade.mjs` replace `if (!date || date < since) continue;` with `if (!date) continue;`; fails: "fieldRecall: findings per step and per repo tag without nits, escapes by step words, date and name, unreadable lines listed".
-  - **an escape with no step is dropped**: in `scripts/grade.mjs` replace `` if (!step) { unread.push(`escape ${date}, step: ${words || '(none named)'}`); continue; } `` with `if (!step) continue;`; fails: "fieldRecall: findings per step and per repo tag without nits, escapes by step words, date and name, unreadable lines listed".
-  - **an escape never takes its review's tag**: in `scripts/grade.mjs` replace `dated?.size === 1 ? [...dated][0] :` with (nothing); fails: "fieldRecall: findings per step and per repo tag without nits, escapes by step words, date and name, unreadable lines listed".
-  - **an escape's text never names its tag**: in `scripts/grade.mjs` replace `named.length === 1 ? named[0] : '?'` with `'?'`; fails: "fieldRecall: findings per step and per repo tag without nits, escapes by step words, date and name, unreadable lines listed".
   - **the table header row is a piece**: in `scripts/grade.mjs` replace `.filter((l) => /^\|/.test(l) && !/^\|\s*-/.test(l)).slice(1);` with `.filter((l) => /^\|/.test(l) && !/^\|\s*-/.test(l));`; fails: "perturbRow: section 5 rows against PRs naming the branch".
   - **perturb keeps the remote's name**: in `scripts/grade.mjs` replace `` const branch = git(repo, 'remote').split('\n').filter(Boolean).reduce((b, r) => (b.startsWith(`${r}/`) ? b.slice(r.length + 1) : b), pos[0]); `` with `const branch = pos[0];`; fails: "perturb CLI: a remote's copy of the branch is matched by the branch's own name".
-  - **no ESCAPES.md fallback**: in `scripts/grade.mjs` replace `read(pos[0] ?? (alone ? path.join(home(), 'ESCAPES.md') : costs))` with `read(pos[0] ?? costs)`; fails: "field CLI: reads COSTS.md, per step and per tag; with only ESCAPES.md, the escapes alone and no recall".
-  - **escapes alone print a recall**: in `scripts/grade.mjs` replace `const line = (v) => (alone ?` with `const line = (v) => (false ?`; fails: "field CLI: reads COSTS.md, per step and per tag; with only ESCAPES.md, the escapes alone and no recall".
-  - **escapes alone store a recall**: in `scripts/grade.mjs` replace `if (alone) for (const v of [...Object.values(r.steps), ...Object.values(r.tags).flatMap((t) => Object.values(t))]) v.recall = null;` with (nothing); fails: "field CLI: reads COSTS.md, per step and per tag; with only ESCAPES.md, the escapes alone and no recall".
   - **open pull requests are never counted**: in `scripts/grade.mjs` replace `open: mine.length - merged - closed,` with `open: 0,`; fails: "perturbRow: section 5 rows against PRs naming the branch".
+  - **recall counts nits**: in `scripts/costs.mjs` replace `!/^nits?$/.test(g)` with `true`; fails: "6.4: recall is the findings but nits over those and the escapes, shown only where a run of the step recorded its findings".
+  - **recall ignores escapes**: in `scripts/costs.mjs` replace `(found / (found + escaped)).toFixed(2)` with `(found / found).toFixed(2)`; fails: "6.4: table prints every column per step, the totals and the unlinked escapes", "6.4: the date range is inclusive at both ends; an escape in range counts on its run step, whatever the run date", "6.4: recall is the findings but nits over those and the escapes, shown only where a run of the step recorded its findings".
+  - **a step with no recorded findings gets a recall**: in `scripts/costs.mjs` replace `mine.some((r) => r.findings) && found + escaped ?` with `found + escaped ?`; fails: "6.4: table prints every column per step, the totals and the unlinked escapes", "6.4: the date range is inclusive at both ends; an escape in range counts on its run step, whatever the run date", "6.4: recall is the findings but nits over those and the escapes, shown only where a run of the step recorded its findings", "4.4: a void drops its target and counts as nothing: no run, escape, row, total, list or skipped line; an escape naming a voided run still counts on its step".
 
-- [ ] Commit: "Grade: field recall from the escapes log, perturb rows";
-  the body gives the ceiling caveat above.
+- [ ] Commit: "Grade: perturb rows; costs table gains field recall"; the
+  body gives the ruling and the ceiling caveat above.
 
 ### T8: the runner, `/grade`
 
 **Depends on:** T7
-**Files:** create `commands/grade.md`; test `scripts/grade.test.mjs`
+**Files:** create `commands/grade.md`; modify
+`.claude/skills/setup-config/SKILL.md` (update mode, the move-together
+rule; step 10, the offer of fixtures from history); test
+`scripts/grade.test.mjs`
 **Seams:** the grader's callers as its test reads them,
 `commands/grade.md`, `commands/handoff.md`, `skills/perturb/SKILL.md`
 and, where it is there (it is never installed), setup's own skill: every
 `grade.mjs` subcommand and option each names exists, each option matched
-exactly, and together they name every subcommand but `probes`, which is
-run by hand (T3)
-**Interfaces:** consumes every subcommand above
+exactly, together they name every subcommand but `probes`, which is run
+by hand (T3), and each passes the options its step needs (`score`'s
+`--run`, the guard probe's `--checkout` and `--oracle`, `leaks`'s
+`--later` and `--examples-root`, `runs`, `/handoff`'s block check,
+setup's `mint --from-history`)
+**Interfaces:** consumes every subcommand above, and `costs.mjs`'s
+`similar` and `add`
 **Verify:** `node --test scripts/grade.test.mjs`
 
 The checkout in step 1.2 was run on this repository at 1abb851: without
 the reflog expiry and `gc`, all 74 commits past `head` stayed readable
-through the reflog; with them, none (measured with the step's own check).
-Step 5 names each run `<id>-<date>-<n>` and puts the name on the brief's
-first line, so a later term's run never reads an earlier one's rows and
-a run's transcript is found by its name, not by being the newest file
-(runs spawned together finish in any order).
+through the reflog; with them, none (measured with the step's own check;
+a clone with more branches has more such commits, and the check reads
+them all). Step 5 takes its run names from `grade.mjs runs` and puts each
+on the brief's first line, so no run reads another's rows and a run's
+transcript is found by its name, not by being the newest file (runs
+spawned together finish in any order). Step 4 quotes `costs.mjs similar`
+and step 9 records each agent with `costs.mjs add`, as the cost gate
+does, so no figure of the maintainer's ships to an adopter. Step 1.1
+stops on a fixture held for review and walks the owner through it.
+Section 2 runs the cold start on the newest block, since an older
+block's claims have gone stale and each would count as a contradiction.
+Section 3 shows `costs.mjs table` (its Recall column) beside the
+grader's table.
 
 - [ ] Write the failing tests at the named seams. Append to `scripts/grade.test.mjs`:
 
@@ -2869,10 +3319,23 @@ test('the callers (/grade, /handoff, /perturb, setup) name only subcommands and 
   }
   // probes is run by hand, on a shipped fixture; every other subcommand has a caller.
   assert.deepEqual([...named].sort(), [...subs].filter((s) => s !== 'probes').sort());
+  // The options each caller must pass for its step to mean what it says.
+  const must = [
+    ['commands/grade.md', /grade\.mjs score [^`]*--run <id>-<date>-<n>/, 'score names its run'],
+    ['commands/grade.md', /--checkout <scratch>\/<id>-<n> --oracle ~\/\.claude\/scripts\/guard-oracle\.mjs/, 'the guard probe runs'],
+    ['commands/grade.md', /grade\.mjs leaks [^`]*--later [^`]*--examples-root ~\/\.claude`/, 'leaks reads later commits and held-out headings'],
+    ['commands/grade.md', /grade\.mjs runs <id> --count <runs>/, 'run names come from the script'],
+    ['commands/handoff.md', /grade\.mjs handoff <block file> <ground truth file>`/, '/handoff checks its block'],
+    ['.claude/skills/setup-config/SKILL.md', /grade\.mjs mint --from-history <repo>/, 'setup offers fixtures from history'],
+  ];
+  for (const [f, re, why] of must) {
+    const p = files.find(([name]) => name === f)?.[1];
+    if (p) assert.match(fs.readFileSync(p, 'utf8'), re, `${f}: ${why}`);
+  }
 });
 ```
 
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 1 failing of 35, these:
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 1 failing of 40, these:
 
 ```
 ✖ the callers (/grade, /handoff, /perturb, setup) name only subcommands and options grade.mjs accepts, each option exactly, and together every subcommand but probes
@@ -2909,9 +3372,13 @@ fixture file, or anything after `head`.
 ## 1. A fixture run: `<fixture id> [runs] [--without <file>#<ID>]`
 
 1. Read the fixture. If its `status` is `draft`, stop: a draft has not
-   passed its self-check. If a `--without` example is in its `held_out`
-   list, stop: that arm would measure leakage, not help (the script refuses
-   it too).
+   passed its self-check. If its `review` is `pending` (a fixture mined
+   from history), stop: show the owner its key entries, each with its fix
+   commit's subject and diff, and only on their word that each names a real
+   fault run `node ~/.claude/scripts/grade.mjs approve <fixture.json>`;
+   drop an entry they reject from the file first. If a `--without` example
+   is in its `held_out` list, stop: that arm would measure leakage, not
+   help (the script refuses both too).
 2. Check out the fixture for each run, so nothing past `head` can be read.
    First write the commits that are not `head` or before it to
    `<scratch>/<id>-later.txt` from a full clone:
@@ -2925,8 +3392,9 @@ fixture file, or anything after `head`.
    `git reflog expire --expire=now --all && git gc -q --prune=now`. Check
    it: `while read -r c; do git cat-file -e "$c" 2>/dev/null && echo "$c"; done < <scratch>/<id>-later.txt`
    must print nothing; if it prints a commit, stop.
-3. Build the brief from the step's current text: for `clearing-review`, the
-   clearing-review section of `~/.claude/skills/build/SKILL.md` and
+3. Build the brief from the step's current text: for `clearing-review`,
+   the **Final clearing review** item of `## 4. Finish` in
+   `~/.claude/skills/build/SKILL.md` and
    `clearing-review-examples.md` beside it; for `reading-critique`, the
    `critique` skill and its examples; for `executing-critique`,
    `writing-plans/plan-executing-critique-prompt.md` and its examples. Copy
@@ -2938,13 +3406,16 @@ fixture file, or anything after `head`.
    paragraph, and to put anything that is not a finding under a heading
    `## Notes`. Say it may not fetch anything or read outside the checkout.
 4. Cost gate: say how many agents (the runs, plus up to one adjudicator a
-   run) and what this step has cost before, from `~/.claude/COSTS.md` (a
-   clearing review: 66k to 326k tokens, median 149k, on 27 runs to
-   2026-11-13), or "not yet measured"; ask run, lighter or skip.
-5. Name each run `<id>-<date>-<n>`, with today's local date as `date +%F`
-   prints it, so a run in a later term never takes an earlier run's name
-   (and its rows). Spawn one fresh subagent per run with the brief, its
-   first line `Run <id>-<date>-<n>.` Save each report to
+   run) and what this step has cost before, the line
+   `node ~/.claude/scripts/costs.mjs similar <step>` prints (or "not yet
+   measured" where there is no `~/.claude/COSTS.jsonl`); ask run, lighter
+   or skip.
+5. Name the runs with `node ~/.claude/scripts/grade.mjs runs <id> --count <runs>`:
+   one name a line, `<id>-<date>-<n>` with today's local date and n past
+   any that date already scored, so neither a later term nor a second batch
+   today takes an earlier run's name (and its rows). Spawn one fresh
+   subagent per run with the brief, its first line
+   `Run <id>-<date>-<n>.` Save each report to
    `<scratch>/<id>-<n>.md` and its transcript to `<scratch>/<id>-<n>.jsonl`:
    once it returns, the `.jsonl` in
    `~/.claude/projects/<project>/<this session's id>/subagents/` that
@@ -2966,17 +3437,25 @@ fixture file, or anything after `head`.
    (it wrote nothing here) with the checkout and those findings' text. Its
    job, per finding: make it fail at `head` (a test, a command, a probe),
    and run it. Reproduced: it failed as the finding says. Not reproduced:
-   it tried and could not. It writes `[{"text": "<the finding, verbatim>", "verdict": "reproduced" | "not-reproduced", "class": "<short name>", "locator": {"file": "<path>", "lines": [a, b]}}]`
-   to `<scratch>/<id>-<n>.verdicts.json`. Score again with
+   it tried and could not. It writes `[{"text": "<the finding>", "verdict": "reproduced" | "not-reproduced", "class": "<short name>", "locator": {"file": "<path>", "lines": [a, b]}}]`
+   to `<scratch>/<id>-<n>.verdicts.json`, each `text` copied from the
+   row's `severe_unmatched`, character for character (a verdict whose text
+   differs settles nothing). Score again with
    `--verdicts <that file>` and the same `--run` name, the one step 5 gave
    (after midnight too): the table counts a run once, as its last row, and the script keeps what the run's last row
    settled (the guard's verdicts among them) and leaves out the key entries
    the run itself grew. A reproduced finding joins the key on its own,
    recorded in its `history`, in the copy under `~/.claude/grading/local/`.
-9. Log every agent's tokens to `~/.claude/COSTS.md` as usual, naming the
-   fixture and `head`.
+9. Record every agent's run with `node ~/.claude/scripts/costs.mjs add`
+   (`add --help` lists the keys), as the cost gate does: `--step` the
+   fixture's step for a run and `other` with `--step-note adjudicator` for
+   the adjudicator, `--read` the
+   fixture's `head`, and a `--note` naming the fixture and the run.
 
 ## 2. A cold start: `coldstart <block file>`
+
+Use the newest block, the one the last session emitted: an older block's
+claims have gone stale, and the check counts each as a contradiction.
 
 1. Spawn one fresh subagent given only the block (no repository context,
    no session history). It runs the block's Ground truth line, then lists
@@ -2992,36 +3471,94 @@ No agents. Run, in order, with `--since` when given:
 
 1. `node ~/.claude/scripts/grade.mjs cite`
 2. `node ~/.claude/scripts/grade.mjs reasks`
-3. `node ~/.claude/scripts/grade.mjs field`
-4. `node ~/.claude/scripts/grade.mjs table`
+3. `node ~/.claude/scripts/grade.mjs table`
+4. `node ~/.claude/scripts/costs.mjs table`, where `~/.claude/COSTS.jsonl`
+   exists: its Recall column is field recall, findings against escapes
+   per step.
 
-Show the table (a line per fixture and per `--without` arm: an arm's
-recall beside its fixture's plain line is what the examples left out were
-worth), the uncited examples (retirement candidates for
-`/reflect`, never retired here), and field recall's unread lines.
+Show both tables (the grader's has a line per fixture and per `--without`
+arm: an arm's recall beside its fixture's plain line is what the examples
+left out were worth) and the uncited examples (retirement candidates for
+`/reflect`, never retired here). Field recall is a ceiling: a round that
+misses what the next round finds is never recorded as an escape, so read
+it beside the fixtures' recall, never alone.
 ```
 
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 35 pass, 0 fail, 0 skipped, of 35.
+- [ ] In `.claude/skills/setup-config/SKILL.md`, replace
+
+```md
+
+A running session does not reload skills. Ask the adopter to open a new
+```
+
+with
+
+```md
+- **Fixtures from history**, in full setup only (`update` skips it):
+  offer once, with Node, to mint grading fixtures from one repository the
+  adopter names, a local clone with merged pull requests and tests:
+  `node ~/.claude/scripts/grade.mjs mint --from-history <repo> [--base <branch>]`.
+  Say that it takes minutes (it runs each fix's test at two commits) and
+  writes fixtures to `~/.claude/grading/local/`: a draft names what its
+  self-check failed, and a ready one is held until the adopter has read
+  its key, since a passing test is the history's reading, not a ruling
+  (`/grade` shows it and approves it on their word). Run it only on a yes,
+  in the background.
+
+A running session does not reload skills. Ask the adopter to open a new
+```
+
+- [ ] In `.claude/skills/setup-config/SKILL.md`, replace
+
+```md
+   `skills/perturb`, `commands/handoff.md`, `commands/reflect.md` and
+   `scripts/` move together: `/build`'s Stop hook, `/perturb`'s guard,
+   `/handoff` and `/reflect` run those scripts, so never install any of
+   them at a version whose scripts are missing or kept at an older
+   version. Changes in `templates/` are
+```
+
+with
+
+```md
+   `skills/perturb`, `commands/handoff.md`, `commands/reflect.md`,
+   `commands/grade.md`, `grading/` and `scripts/` move together:
+   `/build`'s Stop hook, `/perturb`'s guard, `/handoff`, `/reflect` and
+   `/grade` run those scripts, so never install any of them at a version
+   whose scripts are missing or kept at an older version. Changes in
+   `templates/` are
+```
+
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 40 pass, 0 fail, 0 skipped, of 40.
+
+- [ ] Run `node audit/self-audit.mjs`; expected: no FAIL line.
 
 - [ ] Mutant runs, one at a time on the full suite with `scripts/guard-oracle.mjs` present, restored after each, under a timeout of 300 s. Each must fail the tests named:
 
   - **the usage misspells an option**: in `scripts/grade.mjs` replace `[--leak-flags <n>]` with `[--leak-flagsx <n>]`; fails: "the callers (/grade, /handoff, /perturb, setup) name only subcommands and options grade.mjs accepts, each option exactly, and together every subcommand but probes".
   - **/perturb's mining step runs no grader**: in `skills/perturb/SKILL.md` replace `` `node ~/.claude/scripts/grade.mjs perturb <branch> --repo <repo>` `` with `the grader`; fails: "the callers (/grade, /handoff, /perturb, setup) name only subcommands and options grade.mjs accepts, each option exactly, and together every subcommand but probes".
+  - **/grade never runs the guard probe**: in `commands/grade.md` replace `` `--checkout <scratch>/<id>-<n> --oracle ~/.claude/scripts/guard-oracle.mjs` `` with `the probe options`; fails: "the callers (/grade, /handoff, /perturb, setup) name only subcommands and options grade.mjs accepts, each option exactly, and together every subcommand but probes".
+  - **/grade looks for held-out headings nowhere**: in `commands/grade.md` replace `` --examples-root ~/.claude`. `` with `` `. ``; fails: "the callers (/grade, /handoff, /perturb, setup) name only subcommands and options grade.mjs accepts, each option exactly, and together every subcommand but probes".
+  - **/grade scores with no run name**: in `commands/grade.md` replace `--run <id>-<date>-<n> [--without` with `[--without`; fails: "the callers (/grade, /handoff, /perturb, setup) name only subcommands and options grade.mjs accepts, each option exactly, and together every subcommand but probes".
+  - **/grade names its own runs**: in `commands/grade.md` replace `node ~/.claude/scripts/grade.mjs runs <id> --count <runs>` with `today-numbered names`; fails: "the callers (/grade, /handoff, /perturb, setup) name only subcommands and options grade.mjs accepts, each option exactly, and together every subcommand but probes".
+  - **/handoff never checks its block**: in `commands/handoff.md` replace `` `node ~/.claude/scripts/grade.mjs handoff <block file> <ground truth file>`. `` with `the grader's handoff check.`; fails: "the callers (/grade, /handoff, /perturb, setup) name only subcommands and options grade.mjs accepts, each option exactly, and together every subcommand but probes".
+  - **setup gives mint an option it lacks**: in `.claude/skills/setup-config/SKILL.md` replace `mint --from-history <repo>` with `mint --from-histroy <repo>`; fails: "the callers (/grade, /handoff, /perturb, setup) name only subcommands and options grade.mjs accepts, each option exactly, and together every subcommand but probes".
+  - **setup offers no fixtures from history**: in `.claude/skills/setup-config/SKILL.md` replace `` `node ~/.claude/scripts/grade.mjs mint --from-history <repo> [--base <branch>]`. `` with `the grader's history miner.`; fails: "the callers (/grade, /handoff, /perturb, setup) name only subcommands and options grade.mjs accepts, each option exactly, and together every subcommand but probes".
 
 - [ ] Commit: "Grade: the /grade command"; the body says the brief is
   built from the current skill text minus held-out examples, so the
-  current config is graded on old heads, and that the checkout drops its
-  reflog so nothing past `head` can be read.
+  current config is graded on old heads, that the checkout drops its
+  reflog so nothing past `head` can be read, and that `/grade` moves with
+  the scripts on update.
 
 ### T9: setup and docs
 
 **Depends on:** T8
 **Files:** modify `.claude/skills/setup-config/SKILL.md` (opening,
-update mode, step 8.4, 8.7, 8.8, step 10, close), `templates/charter.template.md`
+update mode, step 8.7, 8.8, step 10, close), `templates/charter.template.md`
 (Review cadence), `templates/addendum.template.md` (user-only skills),
 `README.md` (install, table, layout)
-**Seams:** the suite's caller test (T8) reads setup's `mint
---from-history` line; the rest is checked by the full verify and the
+**Seams:** the rest is checked by the full verify and the
 greps below
 **Interfaces:** none
 **Verify:** the full verify (header), then
@@ -3033,12 +3570,13 @@ greps below
 
 Update mode reads `grading/` too: its git pathspec and its without-git
 baseline name it, so an update installs new and changed shipped fixtures
-(and the installed suite's shipped-fixtures test has them). Step 10 runs
-the grade suite beside the guard suites, from Git Bash on Windows, since
-its probe tests run real bash; and, in full setup only, offers once to
-mint fixtures from the history of one repository the adopter names,
-saying it takes minutes and writes drafts and ready fixtures for the
-adopter to review (the owner's ruling).
+(and the installed suite's shipped-fixtures test has them). Step 10 (T8
+added this), in full setup only, offers once to mint fixtures from the history of one
+repository the adopter names, saying it takes minutes and that a ready
+fixture is held until the adopter has read its key (the owner's
+rulings). Setup writes no escapes file of its own: escapes are records in
+`COSTS.jsonl`, which setup writes when the cost gate is on, and with the
+gate off there is no escape log to mint from or to count.
 
 - [ ] In `.claude/skills/setup-config/SKILL.md`, replace
 
@@ -3079,25 +3617,6 @@ with
 - [ ] In `.claude/skills/setup-config/SKILL.md`, replace
 
 ```md
-   `skills/perturb`, `commands/handoff.md` and `scripts/` move together:
-   `/build`'s Stop hook, `/perturb`'s guard and `/handoff` run those
-   scripts, so never install any of them at a version whose scripts are
-   missing or kept at an older version. Changes in `templates/` are
-```
-
-with
-
-```md
-   `skills/perturb`, `commands/handoff.md`, `commands/grade.md`,
-   `grading/` and `scripts/` move together: `/build`'s Stop hook,
-   `/perturb`'s guard, `/handoff` and `/grade` run those scripts, so never
-   install any of them at a version whose scripts are missing or kept at
-   an older version. Changes in `templates/` are
-```
-
-- [ ] In `.claude/skills/setup-config/SKILL.md`, replace
-
-```md
    folder, then copy the current source's `skills/`, `commands/`,
    `scripts/` and `templates/` in its place. Otherwise the next update
    misreads accepted changes as conflicts. Run the step 10 checks that
@@ -3111,21 +3630,6 @@ with
    `scripts/`, `grading/` and `templates/` in its place. Otherwise the
    next update misreads accepted changes as conflicts. Run the step 10
    checks that apply, and stop.
-```
-
-- [ ] In `.claude/skills/setup-config/SKILL.md`, replace
-
-```md
-4. **Costs log**, only if the cost gate is on:
-```
-
-with
-
-```md
-4. **Costs log**, only if the cost gate is on (if it is off, write
-   `~/.claude/ESCAPES.md` instead, with the header "# Escapes" and only
-   the "## Escapes" section below, so `/reflect` has somewhere to log
-   escapes and the grader something to read):
 ```
 
 - [ ] In `.claude/skills/setup-config/SKILL.md`, replace
@@ -3163,35 +3667,6 @@ with
 - [ ] In `.claude/skills/setup-config/SKILL.md`, replace
 
 ```md
-
-A running session does not reload skills. Ask the adopter to open a new
-```
-
-with
-
-```md
-- **The grader works on this machine:** with Node,
-  `node --test ~/.claude/scripts/grade.test.mjs` must pass every test. Its
-  probe tests run generated commands in real bash through
-  `guard-oracle.mjs`, and its minting tests run git, so on Windows run it
-  from Git Bash, in the background with the guard suites. Report any
-  failure as it is. Without Node the grader is unavailable; say so.
-- **Fixtures from history**, in full setup only (`update` skips it):
-  offer once, with Node, to mint grading fixtures from one repository the
-  adopter names, a local clone with merged pull requests and tests:
-  `node ~/.claude/scripts/grade.mjs mint --from-history <repo> [--base <branch>]`.
-  Say that it takes minutes (it runs each fix's test at two commits) and
-  writes fixtures to `~/.claude/grading/local/` for the adopter to review
-  before any is scored: a draft names what its self-check failed, and a
-  ready one is the history's reading, not a ruling. Run it only on a yes,
-  in the background.
-
-A running session does not reload skills. Ask the adopter to open a new
-```
-
-- [ ] In `.claude/skills/setup-config/SKILL.md`, replace
-
-```md
 - **The review cadence** in the charter: each term, drop what nobody uses.
 ```
 
@@ -3199,21 +3674,23 @@ with
 
 ```md
 - **The review cadence** in the charter: each term, drop what nobody uses;
-  `/grade term` prints the grader's table for it, and `/grade <fixture>`
-  scores a step on a fixture with a known key.
+  `/grade term` prints the grader's table for it, beside the cost log's,
+  and `/grade <fixture>` scores a step on a fixture with a known key.
 ```
 
 - [ ] In `templates/charter.template.md`, replace
 
 ```md
-escapes, per agent step (from `COSTS.md`). A rule nobody uses is not a rule.
+escapes, per agent step (the table `node ~/.claude/scripts/costs.mjs table`
+prints). A rule nobody uses is not a rule.
 ```
 
 with
 
 ```md
-escapes, per agent step (from `COSTS.md`), beside the grader's table
-(`/grade term`). A rule nobody uses is not a rule.
+escapes, per agent step (the table `node ~/.claude/scripts/costs.mjs table`
+prints, its Recall column read beside the grader's table, `/grade term`). A
+rule nobody uses is not a rule.
 ```
 
 - [ ] In `templates/addendum.template.md`, replace
@@ -3233,13 +3710,15 @@ with
 - [ ] In `README.md`, replace
 
 ```md
-later, and `/perturb`'s guard needs Node too (setup checks for it);
+18.13 or later, and `/perturb`'s guard needs Node too (setup checks for
+it);
 ```
 
 with
 
 ```md
-later, and `/perturb`'s guard and the grader need Node too (setup checks for it);
+18.13 or later, and `/perturb`'s guard and the grader need Node too
+(setup checks for it);
 ```
 
 - [ ] In `README.md`, replace
@@ -3252,7 +3731,7 @@ with
 
 ```md
 | `/handoff` | Closes a session: reflect, verify, land the work, write a handoff for the next session. |
-| `/grade` | Scores the pipeline's steps against ground truth someone can check: a review on a fixture whose faults are known, a handoff block against git and GitHub, field recall from your escapes log, and how often each worked example is cited. One row per result in `~/.claude/grades.jsonl`; `/grade term` prints the table for your term review. |
+| `/grade` | Scores the pipeline's steps against ground truth someone can check: a review on a fixture whose faults are known, a handoff block against git and GitHub, and how often each worked example is cited. One row per result in `~/.claude/grades.jsonl`; `/grade term` prints the table for your term review, beside the cost log's field recall. |
 ```
 
 - [ ] In `README.md`, replace
@@ -3269,11 +3748,9 @@ with
 `grading/` (the grader's fixtures) are copied into `~/.claude` by setup;
 ```
 
-- [ ] Run `node --test scripts/grade.test.mjs`; expected: 35 pass, 0 fail, 0 skipped, of 35.
+- [ ] Run `node --test scripts/grade.test.mjs`; expected: 40 pass, 0 fail, 0 skipped, of 40.
 
-- [ ] Mutant runs, one at a time on the full suite with `scripts/guard-oracle.mjs` present, restored after each, under a timeout of 300 s. Each must fail the tests named:
-
-  - **setup gives mint an option it lacks**: in `.claude/skills/setup-config/SKILL.md` replace `mint --from-history <repo>` with `mint --from-histroy <repo>`; fails: "the callers (/grade, /handoff, /perturb, setup) name only subcommands and options grade.mjs accepts, each option exactly, and together every subcommand but probes".
+- [ ] Run `node audit/self-audit.mjs`; expected: no FAIL line.
 
 - [ ] Run the full verify (header); every suite green.
 - [ ] Commit: "Setup: install and test the grader; docs name /grade".
@@ -3281,15 +3758,20 @@ with
 ## After merge (the owner's word, not `/build`)
 
 1. Install: `/setup-config update` from this repository.
-2. Mint the private critique fixtures from the escapes already logged
-   (the 2026-10-10 reading critique, the 2026-10-29 executing-critique
-   passes, kymograph PR 7's two of 2026-11-15) with `mint`, on the
-   maintainer's machine; they land in `~/.claude/grading/local/` and
-   never enter this repository. The 2026-11-21 fold escapes mint nothing
-   (folds are not a graded step).
+2. Mint the private critique fixtures from the escapes already logged in
+   the frozen `COSTS.md` archive (the 2026-10-10 reading critique, the
+   2026-10-29 executing-critique passes, kymograph PR 7's two of
+   2026-11-15) with `mint`, a draft written by hand for each, on the
+   maintainer's machine, since `/handoff` mints only from the records a
+   session adds; they land in `~/.claude/grading/local/` and never enter
+   this repository. The 2026-11-21 fold escapes mint nothing (folds are
+   not a graded step).
 3. The first term run: `/grade term`, then `/grade pr13-round1 3`,
    `/grade pr13-round4 3` and `/grade pr13-round8 3` behind the cost gate
-   (nine clearing reviews, about 1.3M tokens at the median of 149k).
+   (nine clearing reviews; the frozen `COSTS.md` table put a clearing
+   review at 66k to 326k tokens, median 149k, over 27 runs to 2026-11-13,
+   about 1.3M for nine; `costs.mjs similar clearing-review` had one record
+   on 2026-11-28, 60,865).
 4. The maintainer's private term-review list gains the table at its
    tokens-beside-findings item.
 5. A docs pull request removes this plan file.
@@ -3297,22 +3779,27 @@ with
 ## Choices for the owner's review
 
 Calls the spec left open, made while building the plan (Claude's lane:
-internals no student sees). The owner has ruled on seven critique
-findings already (the leak check drops the repository's name;
-`--from-history` reads every commit and counts a fix only against a
-different, earlier pull request; a history fixture with no test probe
-stays a draft; the `Re-asked:` sentence goes into spec-first, critique
-and `/reflect`; a history entry needs a test at head that fails there
-and passes at its fix, and failing entries are dropped, its subject
-unread (the owner ruled the subject check out after the second fold);
-run names carry the date;
+internals no student sees). The owner has ruled on ten critique findings
+already (the leak check drops the repository's name; `--from-history`
+reads every commit and counts a fix only against a different, earlier
+pull request; a history fixture with no test probe stays a draft; the
+`Re-asked:` sentence goes into spec-first, critique and `/reflect`; a
+history entry needs a test at head that fails there and passes at its
+fix, and failing entries are dropped, its subject unread (the owner ruled
+the subject check out after the second fold); run names carry the date;
 `/perturb`'s mining step and first-install setup call the two commands
-that had no caller); those are built as ruled and are not listed here.
+that had no caller; field recall is a Recall column of `costs.mjs table`;
+a fixture mined from history is held until a person approves it; the
+oracle-shown classes no key named join the keys); those are built as
+ruled and are not listed here.
 
 1. A locator with lines `[0, 0]` names the whole file; the PR 13 entries
    use it, since the guard's faults are not one line range.
 2. A key holds the faults the real rounds rated blocker or major, plus
-   the oracle-shown classes; minors are counted, not keyed.
+   each failure class the oracle shows the guard at that head letting
+   through, where a probe run alone reproduces it (forms the replay listed
+   that do not reproduce alone are left out, T3); minors are counted, not
+   keyed.
 3. A finding under a heading that starts "Notes" is not a finding;
    `/grade`'s brief puts non-findings there and asks for severity labels
    (ruled by the owner: kept, in the brief only).
@@ -3326,8 +3813,12 @@ that had no caller); those are built as ruled and are not listed here.
    can check them.
 6. `--from-history`'s regex is the fix subject's two longest words but
    stop words, both required, in either order.
-7. An adopter with no `COSTS.md` gets `ESCAPES.md` from setup; `/reflect`
-   logs there and `field` reads it, reporting escapes alone.
+7. Approval is a subcommand, `approve <fixture.json>`, that turns
+   `review: "pending"` into `approved <date>` and refuses anything else;
+   `/grade` step 1.1 shows the owner the held key with each fix's subject
+   and diff and runs it on their word, after dropping any entry they
+   reject from the file by hand. Cost if wrong: a fixture approved whole
+   when one entry was a feature keeps that entry until someone edits it.
 8. A grown key entry's regex is the finding's longest backticked span, or
    its first eight words.
 9. Where fixtures live (the spec put minted ones in
@@ -3343,22 +3834,26 @@ that had no caller); those are built as ruled and are not listed here.
     commits straight to main mints fixtures for single commits.
 11. A rescore with the same `--run` reads the last row of that fixture
     and run in `grades.jsonl` for the verdicts already settled, and
-    leaves out the key entries the run grew; with run names dated (the
-    owner's ruling), a later term's run starts clean. Cost if wrong: a run
-    renamed between the two scorings is scored as two runs.
+    leaves out the key entries the run grew; `runs` hands out names past
+    any that fixture scored that date, so a later term and a second batch
+    the same day each start clean. Cost if wrong: a run renamed between
+    the two scorings is scored as two runs, and two batches named before
+    either is scored share names (a name is taken once a row has it).
 12. The guard probe takes only findings that claim harm let through, by
     vocabulary; any other unmatched severe finding goes to the
     adjudicator. Cost if wrong: a harm finding worded without those words,
     or with the guard as the one refusing, costs an adjudicator's tokens;
     an over-refusal worded with harm words and none of the refusal words
-    (no "refused", "blocked", "over-refusal", nor the guard refusing) is
-    still probed, and the guard's refusal settles it as a false alarm.
-13. Field recall by repo tag: an escape takes the tag of the review lines
-    its step names by date, else the one tag its text names, else `?`.
-    Cost if wrong: escapes sit under `?` and per-tag recall reads high.
+    is still probed, and the guard's refusal settles it as a false alarm.
+13. The Recall column counts every grade but `nit` and `nits` as a
+    finding (the records' grades are free text: `important` and
+    `blocker` count alike) and shows `-` for a step whose runs in range
+    recorded no findings. Cost if wrong: a step logging a grade of its own
+    for non-findings reads high.
 14. `selfCheck` names every problem a fixture has (a missing `head` alone
     stops it, and the test holds it to that), so a draft's `self_check`
-    lists all there is to fix.
+    lists all there is to fix; a probe that passes at head is not run
+    again at its fix, since the entry has failed already.
 15. A history fixture that keeps some entries lists the dropped ones'
     problems under `dropped` (a new field) and stays `ready`; `mint`
     prints them after its line. Every other minted fixture still drafts
@@ -3385,12 +3880,28 @@ that had no caller); those are built as ruled and are not listed here.
 20. `/grade` step 5 finds a run's transcript by the run name on its
     brief's first line (`grep -lF`), not as the newest file, since runs
     spawned together finish in any order.
+21. The handoff check reads a header's feature-branch sha but checks it
+    against nothing: `ground-truth.sh` prints a sha only for the default
+    branch. Cost if wrong: a block naming a wrong sha for a feature branch
+    passes.
+22. The history miner resets its file at each `diff --git` line, so a
+    name git still quotes (one holding a quote mark, which no Windows file
+    name can) is read as no file rather than as the file before it. No
+    test reaches it on Windows, where the plan was built; it is kept as
+    the one line of the miner a test does not hold. Cost if wrong: on
+    Linux or macOS, such a file's fixes are not mined.
+23. A git failure in the miner is a refusal (exit 2) naming git's first
+    line, so a mine stops on the first commit git cannot read rather than
+    skipping it. Cost if wrong: one unreadable commit ends a mine that has
+    run for minutes; the message names it.
 
 ## Overnight readiness
 
 Every task names its seams and its verify command. One thing is not
 settled by the plan alone: the subagent premise (preflight 2), which may
 change T8's step 3. The oracle is on main, so no test skips and T3's
-by-hand check can run. Attended `/build` can start now; overnight once
-the premise is settled. The plan is not ready for either until an
-executing critique comes back clean.
+by-hand check can run. The writing-plans cap of three executing critiques
+is spent; this revision was rebuilt and every changed block re-run as
+above, but no fresh critique has executed it. Whether one runs before
+`/build` is the owner's call behind the cost gate. Attended `/build` can
+start once the owner says so; overnight once the premise is settled too.
