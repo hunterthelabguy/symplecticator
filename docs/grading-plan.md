@@ -31,8 +31,9 @@ tree of main at 5399806 on Windows 11 (Git Bash, node 24.14.1, git 2.54).
 A script then applied the tasks in order, exactly as written here, to a
 fresh export of main at that commit, ran each task's red and green steps
 (the grade suite, and in T7 the costs suite too), ran
-`node audit/self-audit.mjs` at the base and after every task (no FAIL line
-at any of them), ran each named mutant alone on the full suite of its
+`node audit/self-audit.mjs` and `node --test audit/self-audit.test.mjs`
+at the base and after every task (no FAIL line and the suite green at
+each, in a git repository, since the audit lists files with git), ran each named mutant alone on the full suite of its
 file, and checked that the files it ended with are, byte for byte, the
 tested files. The oracle (`scripts/guard-oracle.mjs`) is on main, so no
 test skips. Every expected output quoted below is copied from those runs.
@@ -152,9 +153,11 @@ T1 to T8 each edit `scripts/grade.mjs` or its suite, so they run one
 after another; none can run beside another without a merge conflict in
 those two files. T9 edits only setup and docs, `README.md` and setup
 among them, which T1 and T8 also edit; it runs last. Setup's step 10
-gains the grade suite in T1 and its move-together rule gains
-`commands/grade.md` in T8, not in T9, because `node audit/self-audit.mjs`
-checks both and must pass after every task.
+gains the grade suite in T1, and the audit suite's expected counts move
+with the caption's there; the move-together rule, the README row and the
+addendum's `/grade` line arrive in T8, with `commands/grade.md`, and no
+prose names `/grade` before T8, because `node audit/self-audit.mjs`
+checks each and must pass after every task.
 
 ## Preflight (by hand, before `/build`; not a precondition)
 
@@ -162,7 +165,7 @@ checks both and must pass after every task.
    T1, T5, T6, T7, T8 or T9 no longer matches, re-read the file and make
    the same change to what is there, counting suites from the base (the
    caption's count is the base's plus one), then run
-   `node audit/self-audit.mjs`.
+   `node audit/self-audit.mjs` and `node --test audit/self-audit.test.mjs`.
 2. Whether a subagent spawned from an ordinary session sees the user
    `CLAUDE.md` (the charter): spawn one and ask it to quote the first line
    of its user instructions. If it does not, `/grade`'s brief (T8, step 3)
@@ -173,7 +176,8 @@ checks both and must pass after every task.
 **Depends on:** none
 **Files:** create `scripts/grade.mjs`, `scripts/grade.test.mjs`; modify
 `.github/workflows/test.yml`, `CLAUDE.md` (Verify bullet), `README.md`
-(badge caption), `.claude/skills/setup-config/SKILL.md` (step 10)
+(badge caption), `.claude/skills/setup-config/SKILL.md` (step 10),
+`audit/self-audit.test.mjs` (the suite counts it expects)
 **Seams:** `checkFixture`, `readFixture`, `parseFindings`, `score`,
 `growKey`, `leaks`, `table`, `readRows`, `appendRow`, `configCommit`,
 `runNames`; the CLI `score`, `runs`, `leaks` and `table`
@@ -872,6 +876,18 @@ with
   suite and the grade suite (`node --test`) on Windows.
 ```
 
+- [ ] In `audit/self-audit.test.mjs`, replace
+
+```js
+'README.md says eight suites; there are 9', 'CLAUDE.md says nine suites; there are 10'
+```
+
+with
+
+```js
+'README.md says nine suites; there are 10', 'CLAUDE.md says ten suites; there are 11'
+```
+
 - [ ] In `README.md`, replace
 
 ```md
@@ -911,7 +927,7 @@ A running session does not reload skills. Ask the adopter to open a new
 
 - [ ] Run `node --test scripts/grade.test.mjs`; expected: 12 pass, 0 fail, 0 skipped, of 12.
 
-- [ ] Run `node audit/self-audit.mjs`; expected: no FAIL line.
+- [ ] Run `node audit/self-audit.mjs && node --test audit/self-audit.test.mjs`; expected: no FAIL line, and the suite passes.
 
 - [ ] Mutant runs, one at a time on the full suite with `scripts/guard-oracle.mjs` present, restored after each, under a timeout of 300 s. Each must fail the tests named:
 
@@ -1181,7 +1197,7 @@ with
 
 - [ ] Run `node --test scripts/grade.test.mjs`; expected: 17 pass, 0 fail, 0 skipped, of 17.
 
-- [ ] Run `node audit/self-audit.mjs`; expected: no FAIL line.
+- [ ] Run `node audit/self-audit.mjs && node --test audit/self-audit.test.mjs`; expected: no FAIL line, and the suite passes.
 
 - [ ] Mutant runs, one at a time on the full suite with `scripts/guard-oracle.mjs` present, restored after each, under a timeout of 300 s. Each must fail the tests named:
 
@@ -1634,7 +1650,7 @@ export async function checkGuardProbes(fixture, repoDir, oraclePath) {
 
 - [ ] Run `node --test scripts/grade.test.mjs`; expected: 19 pass, 0 fail, 0 skipped, of 19.
 
-- [ ] Run `node audit/self-audit.mjs`; expected: no FAIL line.
+- [ ] Run `node audit/self-audit.mjs && node --test audit/self-audit.test.mjs`; expected: no FAIL line, and the suite passes.
 
 - [ ] Mutant runs, one at a time on the full suite with `scripts/guard-oracle.mjs` present, restored after each, under a timeout of 300 s. Each must fail the tests named:
 
@@ -1817,6 +1833,8 @@ test('checkHandoff: the forms real blocks use, true and false', () => {
     'Rulings asked of the owner: 0; made by Claude: 1.', 'Your task: x', '',
   ].join('\n');
   assert.deepEqual(G.checkHandoff(ok, GT), []);
+  // A second repo on the next line, with no separator after the first line's claims.
+  assert.deepEqual(G.checkHandoff('Repo: proj, feat-f @ 1234567 (local only)\n      ~/proj2, side @ 1234567 (merged)\nRulings asked of the owner: 0; made by Claude: 0', GT), []);
   // main is in both repos; a block about proj2 alone means proj2's main (proj's is ahead of origin).
   assert.deepEqual(G.checkHandoff('Repo: proj2, side @ 1234567 (merged)\nState: side and main are pushed.\nRulings asked of the owner: 0; made by Claude: 0', GT), []);
   const bad = 'Repo: proj, feat-b @ 1234567 (pushed),\n  feat-c @ 1234567 (pushed)\nState: Pushed a fix (feat-d).\nRulings asked of the owner: 0; made by Claude: 0';
@@ -1959,7 +1977,7 @@ export function checkHandoff(block, groundTruth) {
     const m = /^\s*Repo:\s*(.*)$/.exec(line);
     if (!m) return;
     let text = m[1];
-    for (let j = i + 1; j < lines.length && lines[j].trim() && !/^\s*[A-Z][A-Za-z ]*:/.test(lines[j]); j++) text += ` ${lines[j].trim()}`;
+    for (let j = i + 1; j < lines.length && lines[j].trim() && !/^\s*[A-Z][A-Za-z ]*:/.test(lines[j]); j++) text += `${/[,;.]$/.test(text.trim()) ? ' ' : '; '}${lines[j].trim()}`;
     let name = null;
     for (const part of headerParts(text)) {
       if (!part.includes('@') && !part.includes('(')) { name = part; continue; }
@@ -2041,10 +2059,11 @@ the first draft got wrong, which is the grade.
 
 - [ ] Run `node --test scripts/grade.test.mjs`; expected: 24 pass, 0 fail, 0 skipped, of 24.
 
-- [ ] Run `node audit/self-audit.mjs`; expected: no FAIL line.
+- [ ] Run `node audit/self-audit.mjs && node --test audit/self-audit.test.mjs`; expected: no FAIL line, and the suite passes.
 
 - [ ] Mutant runs, one at a time on the full suite with `scripts/guard-oracle.mjs` present, restored after each, under a timeout of 300 s. Each must fail the tests named:
 
+  - **a header line runs into the next**: in `scripts/grade.mjs` replace `? ' ' : '; '}` with `? ' ' : ' '}`; fails: "checkHandoff: the forms real blocks use, true and false".
   - **no-worktree lines read in any section**: in `scripts/grade.mjs` replace `if (br && others)` with `if (br)`; fails: "parseGroundTruth: the base head, the main worktree, and each branch state, from worktree lines and no-worktree lines only".
   - **level with origin reads as not pushed**: in `scripts/grade.mjs` replace `/^= |^pushed` with `/^pushed`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one", "checkHandoff: the forms real blocks use, true and false".
   - **a no-worktree "pushed, ..." reads as not pushed**: in `scripts/grade.mjs` replace `|^pushed\b|^ahead 0` with `|^ahead 0`; fails: "checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one", "checkHandoff: the forms real blocks use, true and false".
@@ -2088,7 +2107,7 @@ the first draft got wrong, which is the grade.
   - **"before it is merged" is a claim**: in `scripts/grade.mjs` replace `.replace(/\b(before|until|once) (it|they|this|that|the branch) (is|are|gets?|has been) \w+/g, '')` with (nothing); fails: "checkHandoff: the forms real blocks use, true and false".
   - **"to be merged" is a claim**: in `scripts/grade.mjs` replace `.replace(/\b(to be|ready to|waiting to|waits to) \w+/g, '')` with (nothing); fails: "checkHandoff: the forms real blocks use, true and false".
   - **"after PR 5 merged" is a claim about the branch**: in `scripts/grade.mjs` replace `.replace(/\b(after|once|since|when|before|until) (pr|pull request|#)\s*#?\d+[^,;]*/g, '')` with (nothing); fails: "checkHandoff: the forms real blocks use, true and false".
-  - **header lines under Repo: are dropped**: in `scripts/grade.mjs` replace `` for (let j = i + 1; j < lines.length && lines[j].trim() && !/^\s*[A-Z][A-Za-z ]*:/.test(lines[j]); j++) text += ` ${lines[j].trim()}`; `` with (nothing); fails: "checkHandoff: the forms real blocks use, true and false".
+  - **header lines under Repo: are dropped**: in `scripts/grade.mjs` replace `` for (let j = i + 1; j < lines.length && lines[j].trim() && !/^\s*[A-Z][A-Za-z ]*:/.test(lines[j]); j++) text += `${/[,;.]$/.test(text.trim()) ? ' ' : '; '}${lines[j].trim()}`; `` with (nothing); fails: "checkHandoff: the forms real blocks use, true and false".
   - **a branch with claims and no sha is a repo name**: in `scripts/grade.mjs` replace `if (!part.includes('@') && !part.includes('(')) { name = part; continue; }` with `if (!part.includes('@')) { name = part; continue; }`; fails: "checkHandoff: the forms real blocks use, true and false".
   - **a sentence end does not split the header**: in `scripts/grade.mjs` replace `|| (ch === '.' && /\s/.test(text[i + 1] ?? ' '))` with (nothing); fails: "checkHandoff: the forms real blocks use, true and false".
 
@@ -2683,7 +2702,7 @@ and its status in the block's State.
 
 - [ ] Run `node --test scripts/grade.test.mjs`; expected: 35 pass, 0 fail, 0 skipped, of 35.
 
-- [ ] Run `node audit/self-audit.mjs`; expected: no FAIL line.
+- [ ] Run `node audit/self-audit.mjs && node --test audit/self-audit.test.mjs`; expected: no FAIL line, and the suite passes.
 
 - [ ] Mutant runs, one at a time on the full suite with `scripts/guard-oracle.mjs` present, restored after each, under a timeout of 300 s. Each must fail the tests named:
 
@@ -2939,12 +2958,13 @@ with
 ```md
   option quotes the owner's words and the option text, marked as Claude-drafted.
   When an answer repeats a ruling already in the ledger, the new entry gets a line
-  `Re-asked: <ID>` naming the earlier entry (`/grade term` counts them).
+  `Re-asked: <ID>` naming the earlier entry (the grader's `reasks` counts
+  them).
 ```
 
 - [ ] Run `node --test scripts/grade.test.mjs`; expected: 37 pass, 0 fail, 0 skipped, of 37.
 
-- [ ] Run `node audit/self-audit.mjs`; expected: no FAIL line.
+- [ ] Run `node audit/self-audit.mjs && node --test audit/self-audit.test.mjs`; expected: no FAIL line, and the suite passes.
 
 - [ ] Mutant runs, one at a time on the full suite with `scripts/guard-oracle.mjs` present, restored after each, under a timeout of 300 s. Each must fail the tests named:
 
@@ -3233,7 +3253,7 @@ with
 with
 
 ```js
-    const found = [...grades].filter(([g]) => !/^nits?$/.test(g)).reduce((sum, [, n]) => sum + n, 0);
+    const found = [...grades].filter(([g]) => !/^nit$/.test(g)).reduce((sum, [, n]) => sum + n, 0);
     const recall = mine.some((r) => r.findings) && found + escaped ? (found / (found + escaped)).toFixed(2) : '-';
     rows.push(`| ${step} | ${mine.length} | ${fresh.length} | ${s ? num(s.min) : '-'} | ${s ? num(s.median) : '-'} | ${s ? num(s.max) : '-'} | ${num(tokens)} | ${findings} | ${escaped} | ${recall} |`);
   }
@@ -3244,14 +3264,14 @@ with
 
 - [ ] Run `node --test scripts/costs.test.mjs`; expected: 40 pass, 0 fail, 0 skipped, of 40.
 
-- [ ] Run `node audit/self-audit.mjs`; expected: no FAIL line.
+- [ ] Run `node audit/self-audit.mjs && node --test audit/self-audit.test.mjs`; expected: no FAIL line, and the suite passes.
 
 - [ ] Mutant runs, one at a time on the full suite with `scripts/guard-oracle.mjs` present, restored after each, under a timeout of 300 s. Each must fail the tests named:
 
   - **the table header row is a piece**: in `scripts/grade.mjs` replace `.filter((l) => /^\|/.test(l) && !/^\|\s*-/.test(l)).slice(1);` with `.filter((l) => /^\|/.test(l) && !/^\|\s*-/.test(l));`; fails: "perturbRow: section 5 rows against PRs naming the branch".
   - **perturb keeps the remote's name**: in `scripts/grade.mjs` replace `` const branch = git(repo, 'remote').split('\n').filter(Boolean).reduce((b, r) => (b.startsWith(`${r}/`) ? b.slice(r.length + 1) : b), pos[0]); `` with `const branch = pos[0];`; fails: "perturb CLI: a remote's copy of the branch is matched by the branch's own name".
   - **open pull requests are never counted**: in `scripts/grade.mjs` replace `open: mine.length - merged - closed,` with `open: 0,`; fails: "perturbRow: section 5 rows against PRs naming the branch".
-  - **recall counts nits**: in `scripts/costs.mjs` replace `!/^nits?$/.test(g)` with `true`; fails: "6.4: recall is the findings but nits over those and the escapes, shown only where a run of the step recorded its findings".
+  - **recall counts nits**: in `scripts/costs.mjs` replace `!/^nit$/.test(g)` with `true`; fails: "6.4: recall is the findings but nits over those and the escapes, shown only where a run of the step recorded its findings".
   - **recall ignores escapes**: in `scripts/costs.mjs` replace `(found / (found + escaped)).toFixed(2)` with `(found / found).toFixed(2)`; fails: "6.4: table prints every column per step, the totals and the unlinked escapes", "6.4: the date range is inclusive at both ends; an escape in range counts on its run step, whatever the run date", "6.4: recall is the findings but nits over those and the escapes, shown only where a run of the step recorded its findings".
   - **a step with no recorded findings gets a recall**: in `scripts/costs.mjs` replace `mine.some((r) => r.findings) && found + escaped ?` with `found + escaped ?`; fails: "6.4: table prints every column per step, the totals and the unlinked escapes", "6.4: the date range is inclusive at both ends; an escape in range counts on its run step, whatever the run date", "6.4: recall is the findings but nits over those and the escapes, shown only where a run of the step recorded its findings", "4.4: a void drops its target and counts as nothing: no run, escape, row, total, list or skipped line; an escape naming a voided run still counts on its step".
 
@@ -3263,8 +3283,9 @@ with
 **Depends on:** T7
 **Files:** create `commands/grade.md`; modify
 `.claude/skills/setup-config/SKILL.md` (update mode, the move-together
-rule; step 10, the offer of fixtures from history); test
-`scripts/grade.test.mjs`
+rule; step 10, the offer of fixtures from history), `README.md` (the
+table's `/grade` row), `templates/addendum.template.md` (user-only
+skills); test `scripts/grade.test.mjs`
 **Seams:** the grader's callers as its test reads them,
 `commands/grade.md`, `commands/handoff.md`, `skills/perturb/SKILL.md`
 and, where it is there (it is never installed), setup's own skill: every
@@ -3287,7 +3308,10 @@ on the brief's first line, so no run reads another's rows and a run's
 transcript is found by its name, not by being the newest file (runs
 spawned together finish in any order). Step 4 quotes `costs.mjs similar`
 and step 9 records each agent with `costs.mjs add`, as the cost gate
-does, so no figure of the maintainer's ships to an adopter. Step 1.1
+does, so no figure of the maintainer's ships to an adopter. Step 9 logs
+every graded run as `--step other` with the fixture's step in its note,
+and records no findings, so fixture runs never move a step's field
+Recall or the figures `similar` quotes (the owner's ruling). Step 1.1
 stops on a fixture held for review and walks the owner through it.
 Section 2 runs the cold start on the newest block, since an older
 block's claims have gone stale and each would count as a contradiction.
@@ -3447,10 +3471,13 @@ fixture file, or anything after `head`.
    the run itself grew. A reproduced finding joins the key on its own,
    recorded in its `history`, in the copy under `~/.claude/grading/local/`.
 9. Record every agent's run with `node ~/.claude/scripts/costs.mjs add`
-   (`add --help` lists the keys), as the cost gate does: `--step` the
-   fixture's step for a run and `other` with `--step-note adjudicator` for
-   the adjudicator, `--read` the
-   fixture's `head`, and a `--note` naming the fixture and the run.
+   (`add --help` lists the keys), as the cost gate does: `--step other`
+   always, so a graded run never counts in a step's field Recall or in
+   `similar`, with `--step-note "grade <the fixture's step>"` for a run
+   and `--step-note adjudicator` for the adjudicator; `--repo` the
+   fixture's repository, `--read` the fixture's `head`, and a `--note`
+   naming the fixture and the run. Record no `--finding`: the grader's
+   row holds the run's findings.
 
 ## 2. A cold start: `coldstart <block file>`
 
@@ -3481,7 +3508,9 @@ arm: an arm's recall beside its fixture's plain line is what the examples
 left out were worth) and the uncited examples (retirement candidates for
 `/reflect`, never retired here). Field recall is a ceiling: a round that
 misses what the next round finds is never recorded as an escape, so read
-it beside the fixtures' recall, never alone.
+it beside the fixtures' recall, never alone. An escape counts on its run's
+step whatever that run's date, and on a run that recorded no findings, so
+under `--since` the column can fall when an old run drops out.
 ```
 
 - [ ] In `.claude/skills/setup-config/SKILL.md`, replace
@@ -3529,9 +3558,36 @@ with
    `templates/` are
 ```
 
+- [ ] In `templates/addendum.template.md`, replace
+
+```md
+- `/perturb`: wide latitude on a showcase branch to mine, behind a guard hook.
+```
+
+with
+
+```md
+- `/perturb`: wide latitude on a showcase branch to mine, behind a guard hook.
+- `/grade`: score a step on a fixture with a known key, a handoff cold
+  start, or the term's free counts.
+```
+
+- [ ] In `README.md`, replace
+
+```md
+| `/handoff` | Closes a session: reflect, verify, land the work, write a handoff for the next session. |
+```
+
+with
+
+```md
+| `/handoff` | Closes a session: reflect, verify, land the work, write a handoff for the next session. |
+| `/grade` | Scores the pipeline's steps against ground truth someone can check: a review on a fixture whose faults are known, a handoff block against git and GitHub, and how often each worked example is cited. One row per result in `~/.claude/grades.jsonl`; `/grade term` prints the table for your term review, beside the cost log's field recall. |
+```
+
 - [ ] Run `node --test scripts/grade.test.mjs`; expected: 40 pass, 0 fail, 0 skipped, of 40.
 
-- [ ] Run `node audit/self-audit.mjs`; expected: no FAIL line.
+- [ ] Run `node audit/self-audit.mjs && node --test audit/self-audit.test.mjs`; expected: no FAIL line, and the suite passes.
 
 - [ ] Mutant runs, one at a time on the full suite with `scripts/guard-oracle.mjs` present, restored after each, under a timeout of 300 s. Each must fail the tests named:
 
@@ -3556,8 +3612,7 @@ with
 **Depends on:** T8
 **Files:** modify `.claude/skills/setup-config/SKILL.md` (opening,
 update mode, step 8.7, 8.8, step 10, close), `templates/charter.template.md`
-(Review cadence), `templates/addendum.template.md` (user-only skills),
-`README.md` (install, table, layout)
+(Review cadence), `README.md` (install, layout)
 **Seams:** the rest is checked by the full verify and the
 greps below
 **Interfaces:** none
@@ -3693,20 +3748,6 @@ prints, its Recall column read beside the grader's table, `/grade term`). A
 rule nobody uses is not a rule.
 ```
 
-- [ ] In `templates/addendum.template.md`, replace
-
-```md
-- `/perturb`: wide latitude on a showcase branch to mine, behind a guard hook.
-```
-
-with
-
-```md
-- `/perturb`: wide latitude on a showcase branch to mine, behind a guard hook.
-- `/grade`: score a step on a fixture with a known key, a handoff cold
-  start, or the term's free counts.
-```
-
 - [ ] In `README.md`, replace
 
 ```md
@@ -3719,19 +3760,6 @@ with
 ```md
 18.13 or later, and `/perturb`'s guard and the grader need Node too
 (setup checks for it);
-```
-
-- [ ] In `README.md`, replace
-
-```md
-| `/handoff` | Closes a session: reflect, verify, land the work, write a handoff for the next session. |
-```
-
-with
-
-```md
-| `/handoff` | Closes a session: reflect, verify, land the work, write a handoff for the next session. |
-| `/grade` | Scores the pipeline's steps against ground truth someone can check: a review on a fixture whose faults are known, a handoff block against git and GitHub, and how often each worked example is cited. One row per result in `~/.claude/grades.jsonl`; `/grade term` prints the table for your term review, beside the cost log's field recall. |
 ```
 
 - [ ] In `README.md`, replace
@@ -3750,7 +3778,7 @@ with
 
 - [ ] Run `node --test scripts/grade.test.mjs`; expected: 40 pass, 0 fail, 0 skipped, of 40.
 
-- [ ] Run `node audit/self-audit.mjs`; expected: no FAIL line.
+- [ ] Run `node audit/self-audit.mjs && node --test audit/self-audit.test.mjs`; expected: no FAIL line, and the suite passes.
 
 - [ ] Run the full verify (header); every suite green.
 - [ ] Commit: "Setup: install and test the grader; docs name /grade".
@@ -3845,7 +3873,7 @@ ruled and are not listed here.
     or with the guard as the one refusing, costs an adjudicator's tokens;
     an over-refusal worded with harm words and none of the refusal words
     is still probed, and the guard's refusal settles it as a false alarm.
-13. The Recall column counts every grade but `nit` and `nits` as a
+13. The Recall column counts every grade but `nit` as a
     finding (the records' grades are free text: `important` and
     `blocker` count alike) and shows `-` for a step whose runs in range
     recorded no findings. Cost if wrong: a step logging a grade of its own
