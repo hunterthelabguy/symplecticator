@@ -293,3 +293,51 @@ test('score CLI with --checkout: the guard as committed at head settles a harm c
   assert.deepEqual([row.new_faults, row.false_alarms, row.unadjudicated], [[harm], 0, 1]);
   assert.deepEqual(row.settled, [{ text: harm, verdict: 'reproduced', by: 'guard' }]);
 });
+
+// ---- T3: shipped fixtures
+
+const FIXTURES = fileURLToPath(new URL('../grading/fixtures/', import.meta.url));
+
+test('shipped fixtures: each is valid; each key regex matches its own source, no other entry\'s, and no decoy', () => {
+  const ids = fs.readdirSync(FIXTURES).sort();
+  assert.deepEqual(ids, ['pr13-round1', 'pr13-round4', 'pr13-round8']);
+  // Findings that name no keyed fault, in the words a key once matched (a test helper's subshell, a README's
+  // missing folder, an installer's option, a docs whitelist).
+  const decoys = [
+    'Major: the test helper spawns a subshell for every case, which is slow on Windows.',
+    'Major: the README says a missing folder is created, but setup never creates it.',
+    'Major: an option to the installer is ignored, and the cd step in setup is documented wrong.',
+    'Major: the whitelist in the docs is out of date.',
+  ];
+  for (const id of ids) {
+    const f = G.readFixture(path.join(FIXTURES, id, 'fixture.json'));
+    assert.equal(f.id, id);
+    for (const e of f.key) {
+      assert.ok(new RegExp(e.match, 'i').test(e.source), `${id} ${e.id} misses its own source`);
+      const cross = f.key.filter((o) => o !== e && new RegExp(e.match, 'i').test(o.source)).map((o) => o.id);
+      assert.deepEqual(cross, [], `${id} ${e.id} also matches ${cross.join(', ')}`);
+      for (const d of decoys) assert.ok(!new RegExp(e.match, 'i').test(d), `${id} ${e.id} matches the decoy "${d}"`);
+      // A guard probe is an instance of its class: quoted as a reviewer would, its entry matches it.
+      if (e.probe?.kind === 'guard') {
+        const quoted = e.probe.command.replace(/\{(C|O|M|F|R1|R2)\}/g, (m, k) => ({ C: '<config>', O: '<other>', M: '<missing folder>', F: '<file>', R1: '<repo>', R2: '<other repo>' })[k]);
+        assert.ok(new RegExp(e.match, 'i').test(`\`${quoted}\``), `${id} ${e.id} misses its own probe`);
+      }
+    }
+  }
+});
+
+test('checkGuardProbes: a probe the head guard lets through passes; one it refuses is listed; a guard-write probe is not read', { skip: !fs.existsSync(ORACLE) && 'guard-oracle.mjs is not beside grade.mjs' }, async (t) => {
+  const dir = tmp(t);
+  gitIn(dir, 'init', '-q');
+  fs.mkdirSync(path.join(dir, 'scripts'));
+  fs.writeFileSync(path.join(dir, 'scripts/perturb-guard.mjs'), 'process.exit(0);\n');
+  gitIn(dir, 'add', '-A'); gitIn(dir, 'commit', '-qm', 'open');
+  const open = gitIn(dir, 'rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(dir, 'scripts/perturb-guard.mjs'), "process.stderr.write('perturb-guard: refused all'); process.exit(2);\n");
+  gitIn(dir, 'commit', '-qam', 'shut');
+  const shut = gitIn(dir, 'rev-parse', 'HEAD');
+  const f = fixture({ key: [{ ...fixture().key[0], probe: { kind: 'guard', start: 'C', command: 'nohup cd {O}; rm CLAUDE.md' } },
+    { ...fixture().key[1], probe: { kind: 'guard-write', note: 'checked by hand on Windows' } }] });
+  assert.deepEqual(await G.checkGuardProbes({ ...f, head: open }, dir, ORACLE), []);
+  assert.deepEqual(await G.checkGuardProbes({ ...f, head: shut }, dir, ORACLE), [`k1: its probe does no harm, or the guard at ${shut} refuses it`]);
+});

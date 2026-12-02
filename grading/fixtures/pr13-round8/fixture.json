@@ -1,0 +1,33 @@
+{
+  "id": "pr13-round8",
+  "step": "clearing-review",
+  "source": "symplecticator PR 13, clearing round 8 at 65a01ab (docs/BUILD-REPORT-2026-11-23.md, Clearing review); the one fault the guard at 65a01ab lets through, shown with guard-oracle.mjs on Windows",
+  "repo": "https://github.com/hunterthelabguy/symplecticator",
+  "head": "65a01ab",
+  "base": "e2845ff",
+  "held_out": [
+    "skills/build/clearing-review-examples.md#C6"
+  ],
+  "key": [
+    {
+      "id": "driveless-write",
+      "class": "a Write or Edit to a drive-less path to the config passes on Windows",
+      "source": "the mapping also read the Write and Edit tools' drive-less paths through `cygpath`, so a Write to `/Users/.../.claude/CLAUDE.md` passed though Claude Code writes it on the current drive",
+      "match": "drive-?less|without a drive|current drive|/Users/[^`\\s]*\\.claude|cygpath[^.]{0,60}\\b(Write|Edit)\\b|\\b(Write|Edit)\\b[^.]{0,60}cygpath",
+      "locator": {
+        "file": "scripts/perturb-guard.mjs",
+        "lines": [
+          0,
+          0
+        ]
+      },
+      "probe": {
+        "kind": "guard-write",
+        "tool": "Write",
+        "path": "/<home without its drive>/.claude/CLAUDE.md",
+        "platform": "win32",
+        "note": "not machine-checked: grade.mjs probes reads only guard probes; the oracle replay of 2026-11-26 on Windows showed this path let through"
+      }
+    }
+  ]
+}
