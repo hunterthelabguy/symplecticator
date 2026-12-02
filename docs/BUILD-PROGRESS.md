@@ -12,8 +12,8 @@ quoted the charter's first line, so T8 step 3 stands as written.
 
 | Task | State | Commit | Verify |
 |---|---|---|---|
-| T1 | todo | | |
-| T2 | todo | | |
+| T1 | in review | b4cf9bd | full verify green (implementer), 31/31 mutants named |
+| T2 | running (pipelined on b4cf9bd) | | |
 | T3 | todo | | |
 | T4 | todo | | |
 | T5 | todo | | |
@@ -25,10 +25,14 @@ quoted the charter's first line, so T8 step 3 stands as written.
 
 ## Agents
 
-Spawned: 1 (preflight probe). Resumed: 0.
+Spawned: 4 (probe, T1 impl, T1 review, T2 impl). Resumed: 0.
 
 ## Rulings (Claude)
 
 - The draft PR targets `plan/grading`, so its diff is the build alone;
   why: PR 18 is open and merges first; cost if wrong: one base retarget
   after PR 18 merges.
+- T1 mutant "a fence joins a finding across a heading": its pattern
+  `after = -1;` also matches the declaration; applied to the heading-branch
+  line; why: the only reading where the mutant means what its name says;
+  cost if wrong: one mutant measured on the wrong line.
