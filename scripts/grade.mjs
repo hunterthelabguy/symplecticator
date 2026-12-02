@@ -689,6 +689,19 @@ export function reasks(ledger, since = '0000-00-00') {
   return found;
 }
 
+// ---- perturb
+
+// A mined showcase branch: the rows of its report's section 5 table against the pull requests whose body names
+// the branch (gh's JSON: number, state, body).
+export function perturbRow(report, prs, branch) {
+  const sec = /^## 5\.[^\n]*\n([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(report)?.[1] ?? '';
+  const rows = sec.split('\n').filter((l) => /^\|/.test(l) && !/^\|\s*-/.test(l)).slice(1);
+  const mine = prs.filter((p) => (p.body ?? '').includes(branch));
+  const merged = mine.filter((p) => p.state === 'MERGED').length;
+  const closed = mine.filter((p) => p.state === 'CLOSED').length;
+  return { branch, pieces: rows.length, merged, closed, open: mine.length - merged - closed, unmined: Math.max(0, rows.length - mine.length) };
+}
+
 // ---- command line
 
 const USAGE = `usage:
@@ -703,6 +716,7 @@ const USAGE = `usage:
   grade.mjs approve <fixture.json>
   grade.mjs cite [--since <date>] [--projects <dir>] [--skills <dir>]
   grade.mjs reasks [--since <date>] [<ledger file>]
+  grade.mjs perturb <showcase branch> [--repo <dir>] [--prs <gh JSON file>]
   grade.mjs table [--since <date>]`;
 
 export function parseArgs(argv, flags) {
@@ -840,6 +854,20 @@ const commands = {
     for (const f of found) console.log(`re-asked: ${f.entry} repeats ${f.repeats}`);
     console.log(`re-asks: ${found.length}`);
     appendRow({ kind: 'reasks', since: opt.since ?? null, count: found.length, found });
+    return 0;
+  },
+  perturb(argv) {
+    const { pos, opt } = parseArgs(argv, { repo: 1, prs: 1 });
+    if (pos.length !== 1) throw new GradeError(USAGE);
+    const repo = opt.repo ?? '.';
+    let report;
+    try { report = git(repo, 'show', `${pos[0]}:PERTURB-REPORT.md`); } catch { throw new GradeError(`no PERTURB-REPORT.md on ${pos[0]}`); }
+    // Pull request bodies name the branch, never a remote's copy of it (origin/showcase/...).
+    const branch = git(repo, 'remote').split('\n').filter(Boolean).reduce((b, r) => (b.startsWith(`${r}/`) ? b.slice(r.length + 1) : b), pos[0]);
+    const prs = opt.prs ? readJson(opt.prs)
+      : JSON.parse(execFileSync('gh', ['pr', 'list', '--state', 'all', '--search', `${branch} in:body`, '--json', 'number,state,body', '--limit', '200'], { cwd: repo, encoding: 'utf8' }));
+    const row = appendRow({ kind: 'perturb', ...perturbRow(report, prs, branch) });
+    console.log(JSON.stringify(row));
     return 0;
   },
   table(argv) {

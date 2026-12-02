@@ -724,3 +724,27 @@ test('reasks: both ledger forms, dated on or after since', () => {
   assert.deepEqual(G.reasks(ledger, '2030-01-02'), [{ entry: 'Q2', repeats: 'Q1' }, { entry: 'X3', repeats: 'X1' }]);
   assert.equal(G.reasks(ledger).length, 3);
 });
+
+// ---- T7: perturb rows
+
+test('perturbRow: section 5 rows against PRs naming the branch', () => {
+  const report = '# R\n\n## 5. Mineable pieces\n\n| Piece | Cost |\n|---|---|\n| a | 1 |\n| b | 2 |\n| c | 3 |\n\n## 6. Bets\n\n| x | y |\n';
+  const prs = [{ state: 'MERGED', body: 'from showcase/s' }, { state: 'CLOSED', body: 'showcase/s' }, { state: 'MERGED', body: 'other' }];
+  assert.deepEqual(G.perturbRow(report, prs, 'showcase/s'), { branch: 'showcase/s', pieces: 3, merged: 1, closed: 1, open: 0, unmined: 1 });
+  assert.deepEqual(G.perturbRow(report, [...prs, { state: 'OPEN', body: 'mines showcase/s' }], 'showcase/s'), { branch: 'showcase/s', pieces: 3, merged: 1, closed: 1, open: 1, unmined: 0 });
+});
+
+test('perturb CLI: a remote\'s copy of the branch is matched by the branch\'s own name', (t) => {
+  const h = tmp(t);
+  const dir = tmp(t);
+  gitIn(dir, 'init', '-q');
+  put(dir, 'PERTURB-REPORT.md', '# R\n\n## 5. Mineable pieces\n\n| Piece | Cost |\n|---|---|\n| a | 1 |\n| b | 2 |\n');
+  gitIn(dir, 'add', '-A'); gitIn(dir, 'commit', '-qm', 'report');
+  gitIn(dir, 'remote', 'add', 'origin', 'https://example.invalid/r.git');
+  gitIn(dir, 'update-ref', 'refs/remotes/origin/showcase/s', 'HEAD');
+  const prs = put(h, 'prs.json', JSON.stringify([{ number: 1, state: 'MERGED', body: 'mined from showcase/s' }]));
+  const r = cli(h, 'perturb', 'origin/showcase/s', '--repo', dir, '--prs', prs);
+  assert.equal(r.status, 0, r.stderr);
+  const [row] = G.readRows(h);
+  assert.deepEqual([row.branch, row.merged], ['showcase/s', 1]);
+});

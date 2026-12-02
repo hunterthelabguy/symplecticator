@@ -422,8 +422,10 @@ export function similar(file, step, { model, repo } = {}) {
   return { out, skipped: skippedOf(log) };
 }
 
-// The per-step table a periodic review reads: runs, the spread of fresh runs, tokens, findings, escapes. An escape
-// counts on the step of the run it names, whatever that run's date and whether or not it was superseded.
+// The per-step table a periodic review reads: runs, the spread of fresh runs, tokens, findings, escapes, and recall.
+// An escape counts on the step of the run it names, whatever that run's date and whether or not it was superseded.
+// Recall is field recall: the findings (every grade but nits) over those findings and the escapes, shown only when
+// a run of the step in range recorded its findings. It is a ceiling: a miss the next round finds is no escape.
 export function table(file, { since, until } = {}) {
   for (const [k, v] of [['since', since], ['until', until]]) if (v !== undefined && !isDate(v)) throw new CostsError(`table: --${k} takes an ISO date`);
   const log = readLog(file);
@@ -443,11 +445,13 @@ export function table(file, { since, until } = {}) {
     for (const r of mine) for (const [g, n] of Object.entries(r.findings ?? {})) grades.set(g, (grades.get(g) ?? 0) + n);
     const findings = [...grades].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([g, n]) => (n === 0 ? `${g} 0` : `${g} ${num(n)} (${num(Math.round(tokens / n))} each)`)).join(', ') || '-';
-    rows.push(`| ${step} | ${mine.length} | ${fresh.length} | ${s ? num(s.min) : '-'} | ${s ? num(s.median) : '-'} | ${s ? num(s.max) : '-'} | ${num(tokens)} | ${findings} | ${escaped} |`);
+    const found = [...grades].filter(([g]) => !/^nit$/.test(g)).reduce((sum, [, n]) => sum + n, 0);
+    const recall = mine.some((r) => r.findings) && found + escaped ? (found / (found + escaped)).toFixed(2) : '-';
+    rows.push(`| ${step} | ${mine.length} | ${fresh.length} | ${s ? num(s.min) : '-'} | ${s ? num(s.median) : '-'} | ${s ? num(s.max) : '-'} | ${num(tokens)} | ${findings} | ${escaped} | ${recall} |`);
   }
   const out = [
-    '| Step | Runs | Fresh | Min | Median | Max | Tokens | Findings | Escapes |',
-    '|---|---|---|---|---|---|---|---|---|',
+    '| Step | Runs | Fresh | Min | Median | Max | Tokens | Findings | Escapes | Recall |',
+    '|---|---|---|---|---|---|---|---|---|---|',
     ...rows,
     '',
     `total: ${runs.length} run${runs.length === 1 ? '' : 's'}, ${num(runs.reduce((sum, r) => sum + r.tokens, 0))} tokens, ${escapes.length} escape${escapes.length === 1 ? '' : 's'}`,
