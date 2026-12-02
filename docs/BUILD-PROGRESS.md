@@ -16,7 +16,7 @@ quoted the charter's first line, so T8 step 3 stands as written.
 | T2 | done (merged ee6a293) | 0ac6fe9 | integration verify green (grade 17/17); review approved, 5 minor plan-test gaps to batch |
 | T3 | done (merged 61dd9ac) | e55f209 | integration verify green (grade 19/19); review approved, recall figures re-measured true, 6 minor gaps to batch |
 | T4 | done (merged 81b46ba) | e979447 | verify rerun green at c7a8e9d (grade 24/24) after a void first run (grade 24/24); review approved, 3 important spec gaps + minors to batch |
-| T5 | in review | 60b1602 | full verify green (implementer), 36/36 mutants named |
+| T5 | merged 2c68983 (replayed as 185f74c, body corrected) | 60b1602 | review: 2 important plan-test gaps to batch (option c); verify running |
 | T6 | running (pipelined on 60b1602) | | |
 | T7 | todo | | |
 | T8 | todo | | |
@@ -54,3 +54,10 @@ Spawned: 12 (probe; T1 to T5 impl and review; T6 impl). Resumed: 2 (T4 review, T
   first run stopped at a grep and its remaining checks were run by hand.
   The controller now verifies from a private `ctl/` folder. Fix for the
   skill: give each agent its own scratch folder in its brief.
+- T5 landed by replay (185f74c: 60b1602's tree, author and date, parent
+  e979447) with two body sentences corrected from the reviewer's lines;
+  why: the body was wider than the code (draft names, the --days default);
+  cost if wrong: none to the tree. T6, built on 60b1602, lands the same way
+  onto 185f74c.
+- T5 review said "Needs fixes" for two plan-test gaps; under option (c)
+  they wait for the floor-9 batch rather than a fix round.
