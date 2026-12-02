@@ -144,6 +144,7 @@ restore from `~/.claude/setup-backups/`, using the list in
 | `ponytail` | The simplest-solution ladder and the slop list. |
 | `/reflect` | Captures what a session learned into the repo's CLAUDE.md. |
 | `/handoff` | Closes a session: reflect, verify, land the work, write a handoff for the next session. |
+| `/grade` | Scores the pipeline's steps against ground truth someone can check: a review on a fixture whose faults are known, a handoff block against git and GitHub, and how often each worked example is cited. One row per result in `~/.claude/grades.jsonl`; `/grade term` prints the table for your term review, beside the cost log's field recall. |
 
 ## How `/build overnight` works
 

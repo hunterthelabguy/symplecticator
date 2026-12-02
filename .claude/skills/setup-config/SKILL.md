@@ -96,11 +96,12 @@ Skip the reading and the interview.
    `*-examples.md` files never enter replace or remove: the adopter's
    `/reflect` curates them, so report upstream changes only (a new one is an
    add). Paths under "Kept local" are skipped. `skills/build`,
-   `skills/perturb`, `commands/handoff.md`, `commands/reflect.md` and
-   `scripts/` move together: `/build`'s Stop hook, `/perturb`'s guard,
-   `/handoff` and `/reflect` run those scripts, so never install any of
-   them at a version whose scripts are missing or kept at an older
-   version. Changes in `templates/` are
+   `skills/perturb`, `commands/handoff.md`, `commands/reflect.md`,
+   `commands/grade.md`, `grading/` and `scripts/` move together:
+   `/build`'s Stop hook, `/perturb`'s guard, `/handoff`, `/reflect` and
+   `/grade` run those scripts, so never install any of them at a version
+   whose scripts are missing or kept at an older version. Changes in
+   `templates/` are
    reported, never applied: the charter and addendum belong to the adopter
    now. Three exceptions are offered, each with a yes: a new settings hook,
    merged as in step 8.5; an empty `~/.claude/COSTS.jsonl` where the cost
@@ -530,6 +531,16 @@ is the pass, so say so to the adopter.
   `guard-oracle.mjs`, and its minting tests run git, so on Windows run it
   from Git Bash, in the background with the guard suites. Report any
   failure as it is. Without Node the grader is unavailable; say so.
+- **Fixtures from history**, in full setup only (`update` skips it):
+  offer once, with Node, to mint grading fixtures from one repository the
+  adopter names, a local clone with merged pull requests and tests:
+  `node ~/.claude/scripts/grade.mjs mint --from-history <repo> [--base <branch>]`.
+  Say that it takes minutes (it runs each fix's test at two commits) and
+  writes fixtures to `~/.claude/grading/local/`: a draft names what its
+  self-check failed, and a ready one is held until the adopter has read
+  its key, since a passing test is the history's reading, not a ruling
+  (`/grade` shows it and approves it on their word). Run it only on a yes,
+  in the background.
 
 A running session does not reload skills. Ask the adopter to open a new
 session and check that the skills appear.
