@@ -13,7 +13,7 @@ quoted the charter's first line, so T8 step 3 stands as written.
 | Task | State | Commit | Verify |
 |---|---|---|---|
 | T1 | done (merged 28e28e3) | b4cf9bd | integration verify green; review approved, 3 important + 5 minor plan-test gaps to batch |
-| T2 | in review | 0ac6fe9 | full verify green (implementer), 14/14 mutants named |
+| T2 | done (merged ee6a293) | 0ac6fe9 | integration verify green (grade 17/17); review approved, 5 minor plan-test gaps to batch |
 | T3 | running (pipelined on 0ac6fe9) | | |
 | T4 | todo | | |
 | T5 | todo | | |
