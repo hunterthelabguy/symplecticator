@@ -1,0 +1,351 @@
+#!/usr/bin/env node
+// grade.mjs: score the Symplecticator's steps against ground truth someone can check.
+//
+// A fixture is a repository at a commit where faults are known (its key); a run is one step's report on that
+// fixture. This script scores a run against the key, checks a /handoff block against ground truth, mints
+// fixtures from escapes and from history, counts example citations and ledger re-asks, greps a run's transcript
+// for leaks, and prints the term's table (field recall is costs.mjs's table, beside it). Every score is one JSON
+// line appended to grades.jsonl. Nothing here calls a model: where a finding needs judgement, the runner
+// (commands/grade.md) asks an adjudicator and hands its verdicts back with --verdicts.
+//
+// Usage: node grade.mjs <score|run-names|leaks|probes|handoff|mint|approve|cite|reasks|perturb|table> [args]  (see usage below)
+// Exit 0 = done; 1 = the check found something (a contradiction, a leak, a draft fixture); 2 = refused or unusable
+// input, nothing written. GRADE_HOME (default ~/.claude) holds grades.jsonl and grading/; GRADE_TODAY fixes the
+// date, else the local date is used. Shipped fixtures sit in grading/fixtures/ (setup replaces them on update); minted fixtures, and a copy of
+// any fixture whose key a run grew, sit in grading/local/, which nothing ships or replaces.
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+
+export class GradeError extends Error {}
+export const home = () => process.env.GRADE_HOME ?? path.join(os.homedir(), '.claude');
+// The local date, never UTC's: a row written in the evening west of Greenwich is dated that evening's day.
+const localDate = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+export const today = () => process.env.GRADE_TODAY ?? localDate();
+export const localDir = () => path.join(home(), 'grading', 'local');
+const read = (file) => {
+  try { return fs.readFileSync(file, 'utf8'); } catch { throw new GradeError(`cannot read ${file}`); }
+};
+const readJson = (file) => {
+  const text = read(file);
+  try { return JSON.parse(text); } catch { throw new GradeError(`${file}: not JSON`); }
+};
+
+// ---- rows
+
+// The commit of the config graded, so a term's rows can be read against what changed. Only a repository whose top
+// level is the config folder counts: a dotfiles repository at ~ holds ~/.claude, but its commit is not the config's.
+export function configCommit(dir = home()) {
+  const r = spawnSync('git', ['-C', dir, 'rev-parse', '--show-prefix', '--short', 'HEAD'], { encoding: 'utf8' });
+  const [prefix, sha] = r.status === 0 ? r.stdout.split('\n') : [];
+  return prefix === '' && sha ? sha.trim() : 'unversioned';
+}
+export function appendRow(row, dir = home()) {
+  const full = { date: today(), config: configCommit(dir), ...row };
+  fs.mkdirSync(dir, { recursive: true });
+  fs.appendFileSync(path.join(dir, 'grades.jsonl'), JSON.stringify(full) + '\n');
+  return full;
+}
+export function readRows(dir = home()) {
+  const file = path.join(dir, 'grades.jsonl');
+  if (!fs.existsSync(file)) return [];
+  return read(file).split('\n').filter((l) => l.trim()).map((l, i) => {
+    try { return JSON.parse(l); } catch { throw new GradeError(`grades.jsonl line ${i + 1} is not JSON`); }
+  });
+}
+// The next count run names for a fixture, "<id>-<date>-<n>" with today's date and n past the highest that date
+// already used, so a second batch the same day never reuses a name (and reads the first batch's rows).
+export function runNames(id, count = 1, dir = home()) {
+  const stem = `${id}-${today()}-`;
+  const used = readRows(dir).filter((r) => r.kind === 'fixture' && r.fixture === id && typeof r.run === 'string' && r.run.startsWith(stem))
+    .map((r) => Number(r.run.slice(stem.length))).filter(Number.isInteger);
+  const top = Math.max(0, ...used);
+  return Array.from({ length: count }, (_, i) => `${stem}${top + i + 1}`);
+}
+
+// ---- fixtures
+
+export const STEPS = ['clearing-review', 'reading-critique', 'executing-critique', 'handoff'];
+export function checkFixture(f, where = 'fixture') {
+  for (const k of ['id', 'step', 'source', 'repo', 'head', 'base', 'held_out', 'key']) {
+    if (!(k in f)) throw new GradeError(`${where}: no ${k}`);
+  }
+  if (!STEPS.includes(f.step)) throw new GradeError(`${where}: step ${f.step} is not one of ${STEPS.join(', ')}`);
+  if (!Array.isArray(f.held_out)) throw new GradeError(`${where}: held_out is not a list`);
+  if (!Array.isArray(f.key) || f.key.length === 0) throw new GradeError(`${where}: the key is empty`);
+  const ids = new Set();
+  for (const e of f.key) {
+    for (const k of ['id', 'class', 'match', 'locator']) {
+      if (!(k in e)) throw new GradeError(`${where}: key entry ${e.id ?? '?'} has no ${k}`);
+    }
+    if (ids.has(e.id)) throw new GradeError(`${where}: key entry ${e.id} appears twice`);
+    ids.add(e.id);
+    try { new RegExp(e.match, 'i'); } catch { throw new GradeError(`${where}: key entry ${e.id}: match is not a regex`); }
+  }
+  return { history: [], status: 'ready', ...f };
+}
+export function readFixture(file) {
+  let f;
+  try { f = JSON.parse(read(file)); } catch (e) { throw e instanceof GradeError ? e : new GradeError(`${file}: not JSON`); }
+  return checkFixture(f, file);
+}
+
+// ---- findings
+
+const SEVERITIES = ['blocker', 'major', 'minor', 'nit'];
+const labelOf = (text) => {
+  const m = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?[\s*_#>:-]*(blocker|major|minor|nit)s?\b/i.exec(text);
+  return m ? m[1].toLowerCase() : null;
+};
+// A finding is a paragraph or list item of the report. A heading that names a severity labels what follows it;
+// everything under a heading that starts with "Notes" is not a finding (the runner's brief puts non-findings
+// there). A paragraph's own leading label wins; a finding with no label counts as major. A fenced block (``` or
+// ~~~) belongs to the finding it sits in: a "# comment" or a blank line inside it starts nothing.
+export function parseFindings(report) {
+  const out = [];
+  let heading = null;
+  let notes = false;
+  let fence = null;
+  let block = [];
+  let after = -1;
+  const flush = () => {
+    const text = block.join(' ').trim();
+    block = [];
+    if (!text || notes) return;
+    out.push({ text, severity: labelOf(text) ?? heading ?? 'major' });
+    after = out.length;
+  };
+  for (const raw of report.split(/\r?\n/)) {
+    const line = raw.trim();
+    const f = /^(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence !== null || f) {
+      // A fence after a blank line still belongs to the finding before it, unless a heading came between.
+      if (fence === null && !block.length && out.length && after === out.length) block.push(out.pop().text);
+      if (fence === null) fence = f;
+      else if (f && f[0] === fence[0] && f.length >= fence.length) fence = null;
+      if (line) block.push(line);
+      continue;
+    }
+    const h = /^#{1,6}\s+(.*)$/.exec(line);
+    if (h) {
+      flush();
+      after = -1;
+      notes = /^notes\b/i.test(h[1]);
+      heading = labelOf(h[1]);
+      continue;
+    }
+    if (!line) { flush(); continue; }
+    if (/^([-*+]|\d+[.)])\s+/.test(line)) flush();
+    block.push(line);
+  }
+  flush();
+  return out;
+}
+
+// ---- scoring
+
+const severe = (f) => f.severity === 'blocker' || f.severity === 'major';
+// Hits, and the findings no key entry matched. Verdicts (from the runner's adjudicator or the guard probe) settle
+// unmatched severe findings: reproduced is a new fault, not reproduced a false alarm; the rest stay unadjudicated.
+// A run scored again is scored on the key it read: entries the run itself grew are left out.
+export function score(fixture, report, verdicts = [], run = null) {
+  const grownBy = new Set((fixture.history ?? []).filter((h) => run !== null && h.run === run).map((h) => h.id));
+  const key = fixture.key.filter((e) => !grownBy.has(e.id));
+  const findings = parseFindings(report);
+  const hit = new Set();
+  const unmatched = [];
+  for (const f of findings) {
+    const ids = key.filter((e) => new RegExp(e.match, 'i').test(f.text)).map((e) => e.id);
+    for (const id of ids) hit.add(id);
+    if (ids.length === 0) unmatched.push(f);
+  }
+  const severeUnmatched = unmatched.filter(severe);
+  const verdictOf = (f) => verdicts.find((v) => v.text === f.text)?.verdict;
+  return {
+    key_size: key.length,
+    hits: key.map((e) => e.id).filter((id) => hit.has(id)),
+    findings: findings.length,
+    severe_unmatched: severeUnmatched.map((f) => f.text),
+    false_alarms: severeUnmatched.filter((f) => verdictOf(f) === 'not-reproduced').length,
+    new_faults: severeUnmatched.filter((f) => verdictOf(f) === 'reproduced').map((f) => f.text),
+    unadjudicated: severeUnmatched.filter((f) => !verdictOf(f)).length,
+    minor_unmatched: unmatched.filter((f) => !severe(f)).length,
+  };
+}
+
+// A reproduced finding joins the key, with the run that found it in history. Its regex is the finding's own
+// longest backticked span, or failing that its first eight words, so the same finding matches next time.
+export function growKey(fixture, verdicts, run) {
+  const out = { ...fixture, key: [...fixture.key], history: [...(fixture.history ?? [])] };
+  for (const v of verdicts.filter((x) => x.verdict === 'reproduced')) {
+    const spans = [...v.text.matchAll(/`([^`]+)`/g)].map((m) => m[1]).sort((a, b) => b.length - a.length);
+    const words = v.text.split(/\s+/).slice(0, 8).join(' ');
+    const match = (spans[0] ?? words).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (out.key.some((e) => new RegExp(e.match, 'i').test(v.text))) continue;
+    const id = `new-${out.history.length + 1}`;
+    out.key.push({ id, class: v.class ?? 'found by a run', match, locator: v.locator ?? { file: '', lines: [0, 0] } });
+    out.history.push({ date: today(), run, id, text: v.text });
+  }
+  return out;
+}
+
+// ---- leaks
+
+// A run leaks when its transcript names a commit after the fixture's head (its first 7 characters or more, as a hex
+// run of its own, never inside a longer run that is not that commit; a shorter line in the later list names no
+// commit), or the heading of an example the fixture holds out (the brief strips it, so the run read it), as
+// written or as JSON escapes it in a transcript line. The repository's own name is no leak: the fixture's diff
+// shows it, and a fetch or clone that reads past head names a later commit.
+export function leaks(transcript, fixture, { later = [], examplesRoot = null } = {}) {
+  const found = [];
+  const hexRuns = transcript.toLowerCase().match(/[0-9a-f]{7,}/g) ?? [];
+  for (const sha of later) {
+    const s = sha.toLowerCase();
+    if (hexRuns.some((r) => s.startsWith(r))) found.push(`later commit ${sha.slice(0, 7)}`);
+  }
+  for (const h of fixture.held_out) {
+    const [file, id] = h.split('#');
+    if (!examplesRoot || !id) continue;
+    const p = path.join(examplesRoot, file);
+    if (!fs.existsSync(p)) continue;
+    const head = read(p).split(/\r?\n/).find((l) => l.startsWith(`## ${id}.`))?.slice(3);
+    if (head && [head, JSON.stringify(head).slice(1, -1)].some((x) => transcript.includes(x))) found.push(`held-out example ${h}`);
+  }
+  return found;
+}
+
+// ---- table
+
+const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+const median = (xs) => {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
+};
+const fmt = (x, d = 2) => (x === null ? '-' : Number.isInteger(x) ? String(x) : x.toFixed(d));
+// One line per fixture and ablation arm (run rows; an arm is the examples a run went without), and one per other
+// kind. A run scored again (with an adjudicator's verdicts) counts once, as its last row. Runs with a leak flag
+// are counted, and left out of the means.
+export function table(rows, since = '0000-00-00') {
+  const last = new Map();
+  rows.forEach((r, i) => { if (r.kind === 'fixture' && r.run) last.set(`${r.fixture}\n${r.run}`, i); });
+  const inTerm = rows.filter((r, i) => r.date >= since && !(r.kind === 'fixture' && r.run && last.get(`${r.fixture}\n${r.run}`) !== i));
+  const lines = ['| What | Rows | Recall (mean) | False alarms (mean) | New faults | Unadjudicated | Leak-flagged | Tokens (median) |', '|---|---|---|---|---|---|---|---|'];
+  const arm = (r) => `${r.fixture}\n${[...(r.without ?? [])].sort().join(', ')}`;
+  const arms = [...new Set(inTerm.filter((r) => r.kind === 'fixture').map(arm))].sort();
+  for (const a of arms) {
+    const all = inTerm.filter((r) => r.kind === 'fixture' && arm(r) === a);
+    const clean = all.filter((r) => !(r.leak_flags > 0));
+    const [id, without] = a.split('\n');
+    lines.push(`| ${all[0].step} ${id}${without ? ` without ${without}` : ''} | ${all.length} | ${fmt(mean(clean.map((r) => r.hits.length / r.key_size)))} | ${fmt(mean(clean.map((r) => r.false_alarms)))} | ${clean.reduce((a, r) => a + r.new_faults.length, 0)} | ${clean.reduce((a, r) => a + r.unadjudicated, 0)} | ${all.length - clean.length} | ${fmt(median(all.filter((r) => typeof r.tokens === 'number').map((r) => r.tokens)), 0)} |`);
+  }
+  for (const kind of ['handoff', 'coldstart', 'perturb', 'cite', 'reasks']) {
+    const all = inTerm.filter((r) => r.kind === kind);
+    if (!all.length) continue;
+    const summary = {
+      handoff: () => `${all.reduce((a, r) => a + r.contradictions, 0)} contradictions in ${all.length} blocks`,
+      coldstart: () => `${all.reduce((a, r) => a + r.contradictions, 0)} contradictions, ${all.reduce((a, r) => a + r.questions, 0)} questions`,
+      perturb: () => `${all.reduce((a, r) => a + r.merged, 0)} merged, ${all.reduce((a, r) => a + r.closed, 0)} closed, ${all.reduce((a, r) => a + r.unmined, 0)} unmined of ${all.reduce((a, r) => a + r.pieces, 0)} pieces`,
+      cite: () => `${all.at(-1).uncited.length} examples uncited`,
+      reasks: () => `${all.at(-1).count} re-asks`,
+    }[kind]();
+    lines.push(`| ${kind} | ${all.length} | ${summary} | | | | | |`);
+  }
+  return lines.join('\n');
+}
+
+// ---- command line
+
+const USAGE = `usage:
+  grade.mjs score <fixture.json> <report> [--verdicts <file>]
+                  [--model <m>] [--tokens <n>] [--without <file#ID>]... [--leak-flags <n>] [--run <name>]
+  grade.mjs runs <fixture id> [--count <n>]
+  grade.mjs leaks <transcript> <fixture.json> [--later <file of shas>] [--examples-root <dir>]
+  grade.mjs table [--since <date>]`;
+
+export function parseArgs(argv, flags) {
+  const pos = [];
+  const opt = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (!a.startsWith('--')) { pos.push(a); continue; }
+    const name = a.slice(2);
+    if (!(name in flags)) throw new GradeError(`unknown option ${a}`);
+    if (flags[name] === 'bool') { opt[name] = true; continue; }
+    if (i + 1 >= argv.length) throw new GradeError(`${a} needs a value`);
+    if (flags[name] === 'list') (opt[name] ??= []).push(argv[++i]);
+    else opt[name] = argv[++i];
+  }
+  return { pos, opt };
+}
+
+const commands = {
+  async score(argv) {
+    const { pos, opt } = parseArgs(argv, { verdicts: 1, model: 1, tokens: 1, without: 'list', 'leak-flags': 1, run: 1 });
+    if (pos.length !== 2) throw new GradeError(USAGE);
+    const fixture = readFixture(pos[0]);
+    const without = opt.without ?? [];
+    const clash = without.filter((w) => fixture.held_out.includes(w));
+    if (clash.length) throw new GradeError(`refused: ${clash.join(', ')} is held out of ${fixture.id}, so an arm without it measures leakage, not help`);
+    if (fixture.status === 'draft') throw new GradeError(`refused: ${fixture.id} is a draft fixture`);
+    const report = read(pos[1]);
+    const run = opt.run ?? null;
+    // A run scored again keeps the verdicts its last row settled (the guard probe's among them); the file's win.
+    const last = run === null ? undefined : readRows().filter((r) => r.kind === 'fixture' && r.fixture === fixture.id && r.run === run).at(-1);
+    let verdicts = [...(opt.verdicts ? readJson(opt.verdicts) : []).map((v) => ({ by: 'adjudicator', ...v })), ...(last?.settled ?? [])];
+    const result = score(fixture, report, verdicts, run);
+    const row = appendRow({
+      kind: 'fixture', step: fixture.step, fixture: fixture.id, head: fixture.head, run, model: opt.model ?? null,
+      tokens: opt.tokens ? Number(opt.tokens) : null, held_out: fixture.held_out, without,
+      leak_flags: Number(opt['leak-flags'] ?? 0), ...result,
+      settled: result.severe_unmatched.map((t) => verdicts.find((v) => v.text === t)).filter(Boolean),
+    });
+    // A grown key goes to grading/local/, never over the file read: setup replaces a shipped fixture on update.
+    const grown = growKey(fixture, verdicts, run ?? row.date);
+    if (grown.key.length > fixture.key.length) {
+      const dir = path.join(localDir(), fixture.id);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'fixture.json'), JSON.stringify(grown, null, 2) + '\n');
+    }
+    console.log(JSON.stringify(row));
+    return 0;
+  },
+  runs(argv) {
+    const { pos, opt } = parseArgs(argv, { count: 1 });
+    if (pos.length !== 1) throw new GradeError(USAGE);
+    for (const name of runNames(pos[0], Number(opt.count ?? 1))) console.log(name);
+    return 0;
+  },
+  leaks(argv) {
+    const { pos, opt } = parseArgs(argv, { later: 1, 'examples-root': 1 });
+    if (pos.length !== 2) throw new GradeError(USAGE);
+    const later = opt.later ? read(opt.later).split(/\s+/).filter(Boolean) : [];
+    const found = leaks(read(pos[0]), readFixture(pos[1]), { later, examplesRoot: opt['examples-root'] ?? null });
+    for (const f of found) console.log(`leak: ${f}`);
+    console.log(`leaks: ${found.length}`);
+    return found.length ? 1 : 0;
+  },
+  table(argv) {
+    const { opt } = parseArgs(argv, { since: 1 });
+    console.log(table(readRows(), opt.since));
+    return 0;
+  },
+};
+
+export async function main(argv) {
+  const [cmd, ...rest] = argv;
+  try {
+    if (!commands[cmd]) throw new GradeError(USAGE);
+    return await commands[cmd](rest);
+  } catch (e) {
+    if (e instanceof GradeError) { console.error(`grade: ${e.message}`); return 2; }
+    throw e;
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
+  main(process.argv.slice(2)).then((code) => { process.exitCode = code; });
+}

@@ -524,6 +524,12 @@ is the pass, so say so to the adopter.
   any failure as it is: until it is fixed, `/perturb` is not to be used
   on this machine. Without Node, `/perturb` refuses every tool call; say
   so.
+- **The grader works on this machine:** with Node,
+  `node --test ~/.claude/scripts/grade.test.mjs` must pass every test. Its
+  probe tests run generated commands in real bash through
+  `guard-oracle.mjs`, and its minting tests run git, so on Windows run it
+  from Git Bash, in the background with the guard suites. Report any
+  failure as it is. Without Node the grader is unavailable; say so.
 
 A running session does not reload skills. Ask the adopter to open a new
 session and check that the skills appear.
