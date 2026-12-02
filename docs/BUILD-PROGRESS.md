@@ -17,7 +17,7 @@ quoted the charter's first line, so T8 step 3 stands as written.
 | T3 | done (merged 61dd9ac) | e55f209 | integration verify green (grade 19/19); review approved, recall figures re-measured true, 6 minor gaps to batch |
 | T4 | done (merged 81b46ba) | e979447 | verify rerun green at c7a8e9d (grade 24/24) after a void first run (grade 24/24); review approved, 3 important spec gaps + minors to batch |
 | T5 | done (merged 2c68983, replayed as 185f74c) | 60b1602 | verify green at 7902550 (grade 35/35); 2 important plan-test gaps to batch |
-| T6 | merged by replay (757bd62), verify running | 3a4ed5e | review approved (thin: no own mutants) |
+| T6 | done (merged 3dfcedb, replayed as 757bd62) | 3a4ed5e | verify green at 9434abc (grade 37/37); review approved (thin: no own mutants) |
 | T7 | running (pipelined on 3a4ed5e) | | |
 | T8 | todo | | |
 | T9 | todo | | |
