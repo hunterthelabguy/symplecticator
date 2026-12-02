@@ -64,7 +64,9 @@ alone. In existing code, follow its patterns; fix only what blocks the goal.
 Write it where the repo's CLAUDE.md names its living plan or spec, with a
 decision-ledger entry for each ruling (the owner's words quoted verbatim,
 Claude's context on a separate labeled line) and a considered-and-declined list.
-If the repo names no location, ask. Self-review before showing it: no
+When an answer repeats a ruling already in the ledger, the new entry gets a line
+`Re-asked: <ID>` naming the earlier entry. If the repo names no location, ask.
+Self-review before showing it: no
 placeholders, no contradictions, no requirement readable two ways, scope fits
 one plan. The owner reviews the file; changes loop back. Then write the
 implementation plan into the living plan as small, verifiable tasks.

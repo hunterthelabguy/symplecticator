@@ -50,5 +50,7 @@ Continue rounds until understanding is total. Do not synthesize early.
 Decisions as canon; a considered-and-declined list so nothing gets re-litigated; open
 items marked open. Land it in a real saved file, and record the round as a dated ruling
 in the repo's living record or ledger, quoting the owner's rulings verbatim with Claude's
-context on a separate labeled line. Commit each fold on its own, so the next
+context on a separate labeled line. When an answer repeats a ruling already in the
+ledger, the new entry gets a line `Re-asked: <ID>` naming the earlier entry. Commit
+each fold on its own, so the next
 critique's revision check diffs exactly this round. Chat alone is not done.
