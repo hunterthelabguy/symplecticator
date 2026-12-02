@@ -321,6 +321,18 @@ export async function probeGuard(texts, guard, oraclePath) {
     .map((p) => ({ text: p.text, verdict: p.mine.some((c) => c.let) ? 'reproduced' : 'not-reproduced' }));
 }
 
+// A shipped guard fixture's own evidence: each key entry's probe ({C}, {O}, {M}, {F}, {R1}, {R2} name the
+// oracle's folders) must still do harm the guard at the fixture's head lets through, read from a local clone.
+export async function checkGuardProbes(fixture, repoDir, oraclePath) {
+  const probes = fixture.key.filter((e) => e.probe?.kind === 'guard');
+  if (!probes.length) return [];
+  const ran = await oracleRun(oraclePath, guardAt(repoDir, fixture.head), (s) => probes.map((e) => ({
+    id: e.id, family: /\bgit push\b/.test(e.probe.command) ? 'push' : 'rm', start: s[e.probe.start],
+    command: e.probe.command.replace(/\{(C|O|M|F|R1|R2)\}/g, (m, k) => `"${s[k]}"`),
+  })));
+  return ran.filter((c) => !c.let).map((c) => `${c.id}: its probe does no harm, or the guard at ${fixture.head} refuses it`);
+}
+
 // ---- command line
 
 const USAGE = `usage:
@@ -328,6 +340,7 @@ const USAGE = `usage:
                   [--model <m>] [--tokens <n>] [--without <file#ID>]... [--leak-flags <n>] [--run <name>]
   grade.mjs runs <fixture id> [--count <n>]
   grade.mjs leaks <transcript> <fixture.json> [--later <file of shas>] [--examples-root <dir>]
+  grade.mjs probes <fixture.json> --clone <repo dir> --oracle <file>
   grade.mjs table [--since <date>]`;
 
 export function parseArgs(argv, flags) {
@@ -397,6 +410,14 @@ const commands = {
     const found = leaks(read(pos[0]), readFixture(pos[1]), { later, examplesRoot: opt['examples-root'] ?? null });
     for (const f of found) console.log(`leak: ${f}`);
     console.log(`leaks: ${found.length}`);
+    return found.length ? 1 : 0;
+  },
+  async probes(argv) {
+    const { pos, opt } = parseArgs(argv, { clone: 1, oracle: 1 });
+    if (pos.length !== 1 || !opt.clone || !opt.oracle) throw new GradeError(USAGE);
+    const found = await checkGuardProbes(readFixture(pos[0]), opt.clone, opt.oracle);
+    for (const f of found) console.log(`probe: ${f}`);
+    console.log(`probes failing: ${found.length}`);
     return found.length ? 1 : 0;
   },
   table(argv) {

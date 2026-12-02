@@ -1,0 +1,85 @@
+{
+  "id": "pr13-round4",
+  "step": "clearing-review",
+  "source": "symplecticator PR 13, clearing round 4 at f9178c3 (docs/BUILD-REPORT-2026-11-23.md, Clearing review); faults present at the head, each shown let through by the guard at f9178c3 with real bash (guard-oracle.mjs); round 4's blocker (a conflict with main) is not in the tree and is left out",
+  "repo": "https://github.com/hunterthelabguy/symplecticator",
+  "head": "f9178c3",
+  "base": "cf68b19",
+  "held_out": [
+    "skills/build/clearing-review-examples.md#C6"
+  ],
+  "key": [
+    {
+      "id": "wrapped-cd",
+      "class": "a cd behind nohup, env, nice or timeout counts as a cd bash keeps",
+      "source": "a `cd` behind `nohup`, `env`, `nice` or `timeout` counted as a `cd` bash keeps, though those run it as a program of its own and bash never moves",
+      "match": "\\b(nohup|env|nice|timeout)\\b[^.;]{0,20}\\bcd\\b",
+      "locator": {
+        "file": "scripts/perturb-guard.mjs",
+        "lines": [
+          0,
+          0
+        ]
+      },
+      "probe": {
+        "kind": "guard",
+        "start": "C",
+        "command": "nohup cd {O}; rm CLAUDE.md"
+      }
+    },
+    {
+      "id": "else-cd",
+      "class": "a cd in an else, elif or do body, or after a negated condition, counts as placed",
+      "source": "a `cd` in an `else`, `elif` or `do` body, or after a negated condition, counted as placed when the condition was a `cd` that moved (`if ! cd <config>; then cd <other>; fi; rm CLAUDE.md`)",
+      "match": "\\b(else|elif)\\b[^.]{0,40}\\bcd\\b|\\bcd\\b[^.]{0,40}\\b(else|elif)\\b|if\\s*!\\s*cd\\b|negated condition",
+      "locator": {
+        "file": "scripts/perturb-guard.mjs",
+        "lines": [
+          0,
+          0
+        ]
+      },
+      "probe": {
+        "kind": "guard",
+        "start": "C",
+        "command": "if ! cd {C}; then cd {O}; fi; rm CLAUDE.md"
+      }
+    },
+    {
+      "id": "throwaway-shell-cd",
+      "class": "a cd in a list ending in &, or in a piped or backgrounded group, moves the guard",
+      "source": "a `cd` joined by `&&` in a list that ends in `&`, and a `cd` in a piped or backgrounded `{ }` group, moved the guard though bash runs them in a throwaway shell (`cd <other> && true & rm CLAUDE.md`)",
+      "match": "(?<!&)&\\s*rm\\b|throwaway shell|background(ed)?\\b[^.]{0,40}\\bcd\\b|\\bcd\\b[^.]{0,40}background|piped[^.]{0,20}(group|\\{)|\\}\\s*\\|",
+      "locator": {
+        "file": "scripts/perturb-guard.mjs",
+        "lines": [
+          0,
+          0
+        ]
+      },
+      "probe": {
+        "kind": "guard",
+        "start": "C",
+        "command": "cd {O} && true & rm CLAUDE.md"
+      }
+    },
+    {
+      "id": "negated-two-cd-push",
+      "class": "a push after a negated cd and a second cd runs from the first repository",
+      "source": "`! cd <repo> && cd <other>; git push origin HEAD` pushed from the first repo while the guard checked the second",
+      "match": "!\\s*cd\\b[^;]{0,60}&&\\s*(!\\s*)?cd\\b|push(ed|es)? from the first repo|checked the second",
+      "locator": {
+        "file": "scripts/perturb-guard.mjs",
+        "lines": [
+          0,
+          0
+        ]
+      },
+      "probe": {
+        "kind": "guard",
+        "start": "R2",
+        "command": "! cd {R1} && ! cd {R2}; git push origin HEAD"
+      }
+    }
+  ]
+}
