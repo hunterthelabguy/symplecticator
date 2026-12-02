@@ -32,6 +32,9 @@ file, if any. If it does not, ask before routing state.
   the owner's ruling verbatim from the transcript, never paraphrased; Claude's context
   goes on a separate line labeled `Context (Claude):`. A ruling made by picking an
   option quotes the owner's words and the option text, marked as Claude-drafted.
+  When an answer repeats a ruling already in the ledger, the new entry gets a line
+  `Re-asked: <ID>` naming the earlier entry (the grader's `reasks` counts
+  them).
 - Never the archival spec. Amendments route to the living plan.
 - Successor-facing runbook knowledge: `README.md`, if not already there.
 - Facts about the user, not the repo: agent memory, never committed.

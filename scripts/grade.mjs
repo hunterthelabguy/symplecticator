@@ -632,6 +632,63 @@ export function fromHistory(repoDir, { base = 'main', days = 30, repoName = repo
   return [...found.values()];
 }
 
+// ---- bloat: citations and re-asks
+
+// Example IDs each examples file defines, from its "## <ID>." headings.
+export function exampleIds(text) {
+  return [...text.matchAll(/^## ([A-Z]+\d+)\./gm)].map((m) => m[1]);
+}
+// Over session transcripts (one JSON object a line): the examples files each session loaded (a Read of the file,
+// or a Skill call whose folder holds it) and the IDs Claude's own text names. An ID counts for the one loaded
+// file that defines it; one two loaded files define is ambiguous.
+export function citations(transcripts, skillsDir, since = '0000-00-00') {
+  const files = {};
+  for (const skill of fs.existsSync(skillsDir) ? fs.readdirSync(skillsDir) : []) {
+    const d = path.join(skillsDir, skill);
+    if (!fs.statSync(d).isDirectory()) continue;
+    for (const f of fs.readdirSync(d).filter((x) => /examples\.md$/.test(x))) files[`${skill}/${f}`] = exampleIds(read(path.join(d, f)));
+  }
+  const counts = {};
+  let ambiguous = 0;
+  for (const text of transcripts) {
+    const loaded = new Set();
+    const said = [];
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue;
+      let o;
+      try { o = JSON.parse(line); } catch { continue; }
+      if (o.type !== 'assistant' || (o.timestamp ?? '') < since || !Array.isArray(o.message?.content)) continue;
+      for (const c of o.message.content) {
+        if (c.type === 'tool_use' && c.name === 'Skill') for (const f of Object.keys(files)) if (f.startsWith(`${c.input?.skill}/`)) loaded.add(f);
+        if (c.type === 'tool_use' && c.name === 'Read') {
+          const p = String(c.input?.file_path ?? '').replace(/\\/g, '/');
+          for (const f of Object.keys(files)) if (p.endsWith(`/${f}`)) loaded.add(f);
+        }
+        if (c.type === 'text') said.push(c.text);
+      }
+    }
+    for (const id of new Set(said.join('\n').match(/\b[A-Z]+\d+\b/g) ?? [])) {
+      const owners = [...loaded].filter((f) => files[f].includes(id));
+      if (owners.length === 1) counts[`${owners[0]}#${id}`] = (counts[`${owners[0]}#${id}`] ?? 0) + 1;
+      else if (owners.length > 1) ambiguous++;
+    }
+  }
+  const uncited = Object.entries(files).flatMap(([f, ids]) => ids.map((id) => `${f}#${id}`)).filter((k) => !counts[k]);
+  return { counts, ambiguous, uncited };
+}
+// Ledger entries dated on or after since that carry a "Re-asked: <ID>" line. Entries start "<ID>. <date>" (the
+// maintainer's form) or "## <ID> (<date>)" (ledger.mjs's form).
+export function reasks(ledger, since = '0000-00-00') {
+  const starts = [...ledger.matchAll(/^(?:## )?([A-Z]+\d+)[.:]? *\(?(\d{4}-\d{2}-\d{2})/gm)];
+  const found = [];
+  starts.forEach((m, i) => {
+    const body = ledger.slice(m.index, i + 1 < starts.length ? starts[i + 1].index : undefined);
+    if (m[2] < since) return;
+    for (const r of body.matchAll(/^Re-asked: ([A-Z]+\d+)/gm)) found.push({ entry: m[1], repeats: r[1] });
+  });
+  return found;
+}
+
 // ---- command line
 
 const USAGE = `usage:
@@ -644,6 +701,8 @@ const USAGE = `usage:
   grade.mjs mint <fixture.json draft> --clone <repo dir> [--out <dir>]
   grade.mjs mint --from-history <repo dir> [--base <branch>] [--days <n>] [--name <repo>] [--out <dir>]
   grade.mjs approve <fixture.json>
+  grade.mjs cite [--since <date>] [--projects <dir>] [--skills <dir>]
+  grade.mjs reasks [--since <date>] [<ledger file>]
   grade.mjs table [--since <date>]`;
 
 export function parseArgs(argv, flags) {
@@ -757,6 +816,30 @@ const commands = {
     if (pos.length !== 1) throw new GradeError(USAGE);
     const f = approve(pos[0]);
     console.log(`${f.id}: ${f.review}`);
+    return 0;
+  },
+  cite(argv) {
+    const { opt } = parseArgs(argv, { since: 1, projects: 1, skills: 1 });
+    const projects = opt.projects ?? path.join(home(), 'projects');
+    const walk = (d) => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => {
+      const p = path.join(d, e.name);
+      return e.isDirectory() ? walk(p) : e.name.endsWith('.jsonl') ? [p] : [];
+    }) : []);
+    // One transcript in memory at a time: the projects folder can hold gigabytes.
+    const texts = (function* () { for (const f of walk(projects)) yield read(f); })();
+    const r = citations(texts, opt.skills ?? path.join(home(), 'skills'), opt.since);
+    for (const [k, n] of Object.entries(r.counts).sort()) console.log(`cited ${n}: ${k}`);
+    for (const k of r.uncited) console.log(`uncited: ${k}`);
+    console.log(`ambiguous: ${r.ambiguous}`);
+    appendRow({ kind: 'cite', since: opt.since ?? null, ...r });
+    return 0;
+  },
+  reasks(argv) {
+    const { pos, opt } = parseArgs(argv, { since: 1 });
+    const found = reasks(read(pos[0] ?? path.join(home(), 'LEDGER.md')), opt.since);
+    for (const f of found) console.log(`re-asked: ${f.entry} repeats ${f.repeats}`);
+    console.log(`re-asks: ${found.length}`);
+    appendRow({ kind: 'reasks', since: opt.since ?? null, count: found.length, found });
     return 0;
   },
   table(argv) {

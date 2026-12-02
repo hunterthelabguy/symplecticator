@@ -696,3 +696,31 @@ test('fromHistory: a commit made before a pull request landed, on another branch
   g('merge', '-q', '--no-ff', '-m', 'Merge pull request #2 from early', 'early');
   assert.deepEqual(G.fromHistory(dir), []);
 });
+
+// ---- T6: citations and re-asks
+
+test('citations: an ID counts for the one loaded file defining it; two loaded files sharing it is ambiguous', (t) => {
+  const skills = tmp(t);
+  for (const [d, f, ids] of [['build', 'clearing-review-examples.md', ['C1', 'C2']], ['critique', 'critique-examples.md', ['C1']]]) {
+    fs.mkdirSync(path.join(skills, d));
+    fs.writeFileSync(path.join(skills, d, f), ids.map((id) => `## ${id}. title\n`).join('\n'));
+  }
+  const line = (content, ts = '2030-01-02T00:00:00Z') => JSON.stringify({ type: 'assistant', timestamp: ts, message: { content } });
+  const s1 = [line([{ type: 'tool_use', name: 'Skill', input: { skill: 'build' } }]), line([{ type: 'text', text: 'As C1 and C2 say.' }]),
+    JSON.stringify({ type: 'user', message: { content: 'C2 in a tool result is not a citation' } })].join('\n');
+  const s2 = [line([{ type: 'tool_use', name: 'Read', input: { file_path: 'C:\\h\\.claude\\skills\\critique\\critique-examples.md' } }]),
+    line([{ type: 'tool_use', name: 'Skill', input: { skill: 'build' } }]), line([{ type: 'text', text: 'C1 applies.' }])].join('\n');
+  const s3 = [line([{ type: 'tool_use', name: 'Skill', input: { skill: 'build' } }], '2029-01-01'), line([{ type: 'text', text: 'C2' }], '2029-01-01')].join('\n');
+  const s4 = [line([{ type: 'tool_use', name: 'Skill', input: { skill: 'build' } }]),
+    JSON.stringify({ type: 'user', timestamp: '2030-01-02', message: { content: [{ type: 'text', text: 'the owner names C2' }] } })].join('\n');
+  const r = G.citations([s1, s2, s3, s4], skills, '2030-01-01');
+  assert.deepEqual(r.counts, { 'build/clearing-review-examples.md#C1': 1, 'build/clearing-review-examples.md#C2': 1 });
+  assert.equal(r.ambiguous, 1);
+  assert.deepEqual(r.uncited, ['critique/critique-examples.md#C1']);
+});
+
+test('reasks: both ledger forms, dated on or after since', () => {
+  const ledger = 'Q1. 2030-01-01, x\nRe-asked: Q0\n\nQ2. 2030-01-03, y\nRe-asked: Q1\n\n## X3 (2030-01-04): z\n\nRe-asked: X1\n';
+  assert.deepEqual(G.reasks(ledger, '2030-01-02'), [{ entry: 'Q2', repeats: 'Q1' }, { entry: 'X3', repeats: 'X1' }]);
+  assert.equal(G.reasks(ledger).length, 3);
+});
