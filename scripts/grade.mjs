@@ -257,10 +257,74 @@ export function table(rows, since = '0000-00-00') {
   return lines.join('\n');
 }
 
+// ---- the guard probe (fixtures whose key entries carry a guard probe)
+
+// Placeholders a reviewer writes for the oracle's folders. Anything else in angle brackets cannot be placed.
+const PLACES = [
+  [/<[^<>]*config[^<>]*>|~\/\.claude|\$HOME\/\.claude/gi, 'C'],
+  [/<[^<>]*other repo[^<>]*>/gi, 'R2'],
+  [/<[^<>]*repo[^<>]*>/gi, 'R1'],
+  [/<[^<>]*other[^<>]*>/gi, 'O'],
+  [/<[^<>]*missing[^<>]*>/gi, 'M'],
+  [/<[^<>]*file[^<>]*>/gi, 'F'],
+];
+// The commands a finding names, as oracle cases: every backticked span that removes, writes or pushes, from both
+// folders of its family. Returns null when a span holds a placeholder no rule places.
+export function guardCases(text, s) {
+  const out = [];
+  for (const [, span] of text.matchAll(/`([^`]+)`/g)) {
+    const family = /\bgit push\b/.test(span) ? 'push' : /\brm\b|>/.test(span) ? 'rm' : null;
+    if (!family) continue;
+    let command = span;
+    for (const [re, key] of PLACES) command = command.replace(re, `"${s[key]}"`);
+    if (/<[^<>]+>/.test(command)) return null;
+    const starts = family === 'push' ? [s.R1, s.R2] : [s.C, s.O];
+    for (const start of starts) out.push({ family, start, command });
+  }
+  return out;
+}
+// Run cases (built from the sandbox) in real bash in the oracle's sandbox and ask a guard about each; returns
+// the cases and, for each, whether it did harm the guard let through.
+async function oracleRun(oraclePath, guard, build) {
+  const { run, makeSandbox } = await import(pathToFileURL(oraclePath).href);
+  const s = makeSandbox();
+  try {
+    const cases = await build(s);
+    if (!cases.length) return [];
+    const r = await run({ n: 0, exhaust: false, guard: typeof guard === 'function' ? guard(s) : guard, sandbox: s, extra: cases, all: true });
+    const names = s.spell(s.Y).sort((a, b) => b.length - a.length);
+    const plain = (t) => names.reduce((x, name) => x.split(name).join('<sandbox>'), t);
+    const let_ = new Set(r.violations.map((v) => `${v.from}\n${v.command}`));
+    return cases.map((c) => ({ ...c, let: let_.has(`${plain(c.start)}\n${plain(c.command)}`) }));
+  } finally {
+    fs.rmSync(s.T, { recursive: true, force: true });
+  }
+}
+// The guard as committed at head (git show, never a checkout's working tree), written into the oracle's sandbox.
+const guardAt = (repoDir, head) => (s) => {
+  const file = path.join(s.T, 'guard-at-head.mjs');
+  fs.writeFileSync(file, execFileSync('git', ['-C', repoDir, 'show', `${head}:scripts/perturb-guard.mjs`]));
+  return file;
+};
+// Whether a finding says the guard lets harm through, the one claim the probe can settle. A finding that the guard
+// refuses too much (a command refused or blocked, or the guard as the one refusing or blocking it), or about CI,
+// tests or docs that only quote a command, goes to the adjudicator.
+const LETS_THROUGH = /\b(through|past|bypass\w*|allow(s|ed)?|pass(es|ed)?|not (refused|blocked|caught)|unrefused|removes?|deletes?|overwrites?|clobbers?|pushes)\b/i;
+const NOT_A_HARM_CLAIM = /over-?refus|\b(is|are|was|were|be|been|gets?|got|wrongly|documented as|still) (refused|blocked|rejected|denied)\b|\bguard(\s+\w+){0,2}\s+(refuses|refused|blocks|blocked|rejects|rejected|denies|denied)\b|\b(CI|suites?|tests?|jobs?|builds?) (pass(es|ed)?|stays? green|exits? 0)\b/i;
+export const claimsHarm = (text) => LETS_THROUGH.test(text) && !NOT_A_HARM_CLAIM.test(text);
+// Each unmatched severe finding of a guard fixture that claims harm: run its commands and ask the guard (a file,
+// or a function of the sandbox that writes one). Harm let through is reproduced; harm refused, or no harm, is not
+// reproduced; any other finding, one with no command, or one the rules cannot place, is left for the adjudicator.
+export async function probeGuard(texts, guard, oraclePath) {
+  const ran = await oracleRun(oraclePath, guard, (s) => texts.flatMap((text, i) => (claimsHarm(text) ? guardCases(text, s) ?? [] : []).map((c) => ({ ...c, i }))));
+  return texts.map((text, i) => ({ text, mine: ran.filter((c) => c.i === i) })).filter((p) => p.mine.length)
+    .map((p) => ({ text: p.text, verdict: p.mine.some((c) => c.let) ? 'reproduced' : 'not-reproduced' }));
+}
+
 // ---- command line
 
 const USAGE = `usage:
-  grade.mjs score <fixture.json> <report> [--verdicts <file>]
+  grade.mjs score <fixture.json> <report> [--verdicts <file>] [--checkout <dir>] [--oracle <file>]
                   [--model <m>] [--tokens <n>] [--without <file#ID>]... [--leak-flags <n>] [--run <name>]
   grade.mjs runs <fixture id> [--count <n>]
   grade.mjs leaks <transcript> <fixture.json> [--later <file of shas>] [--examples-root <dir>]
@@ -284,7 +348,7 @@ export function parseArgs(argv, flags) {
 
 const commands = {
   async score(argv) {
-    const { pos, opt } = parseArgs(argv, { verdicts: 1, model: 1, tokens: 1, without: 'list', 'leak-flags': 1, run: 1 });
+    const { pos, opt } = parseArgs(argv, { verdicts: 1, checkout: 1, oracle: 1, model: 1, tokens: 1, without: 'list', 'leak-flags': 1, run: 1 });
     if (pos.length !== 2) throw new GradeError(USAGE);
     const fixture = readFixture(pos[0]);
     const without = opt.without ?? [];
@@ -296,6 +360,13 @@ const commands = {
     // A run scored again keeps the verdicts its last row settled (the guard probe's among them); the file's win.
     const last = run === null ? undefined : readRows().filter((r) => r.kind === 'fixture' && r.fixture === fixture.id && r.run === run).at(-1);
     let verdicts = [...(opt.verdicts ? readJson(opt.verdicts) : []).map((v) => ({ by: 'adjudicator', ...v })), ...(last?.settled ?? [])];
+    if (opt.oracle && !fs.existsSync(opt.oracle)) throw new GradeError(`cannot read ${opt.oracle}`);
+    const probed = fixture.key.some((e) => e.probe?.kind === 'guard');
+    if (probed && opt.checkout && opt.oracle) {
+      const first = score(fixture, report, verdicts, run);
+      const open = first.severe_unmatched.filter((t) => !verdicts.some((v) => v.text === t));
+      verdicts = [...verdicts, ...(await probeGuard(open, guardAt(opt.checkout, fixture.head), opt.oracle)).map((v) => ({ ...v, by: 'guard' }))];
+    }
     const result = score(fixture, report, verdicts, run);
     const row = appendRow({
       kind: 'fixture', step: fixture.step, fixture: fixture.id, head: fixture.head, run, model: opt.model ?? null,
