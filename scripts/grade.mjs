@@ -465,6 +465,173 @@ export function checkHandoff(block, groundTruth) {
   return out;
 }
 
+// ---- minting
+
+// A git command's output. Paths print as they are (a name with an accent is not quoted), and a failure is a refusal
+// naming git's own first line, never a crash.
+const git = (dir, ...args) => {
+  try {
+    return execFileSync('git', ['-c', 'core.quotePath=false', '-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  } catch (e) {
+    throw new GradeError(`git ${args[0]} in ${dir}: ${String(e.stderr ?? '').trim().split('\n')[0] || e.message}`);
+  }
+};
+const gitOk = (dir, ...args) => spawnSync('git', ['-C', dir, ...args], { stdio: 'ignore' }).status === 0;
+// Run a probe's command in a throwaway worktree of repo at rev, with the fix's copy of the probe file put in
+// first (the test the fix added, tried on the code before the fix). True when the command exits 0.
+function probePasses(repo, rev, probe, fix) {
+  const wt = fs.mkdtempSync(path.join(os.tmpdir(), 'grade-probe-'));
+  try {
+    execFileSync('git', ['-C', repo, 'worktree', 'add', '-q', '--detach', wt, rev], { stdio: 'ignore' });
+    if (probe.file && fix) {
+      fs.mkdirSync(path.dirname(path.join(wt, probe.file)), { recursive: true });
+      fs.writeFileSync(path.join(wt, probe.file), execFileSync('git', ['-C', repo, 'show', `${fix}:${probe.file}`]));
+    }
+    // A node --test inside a node --test run reports to its parent and exits 0 unless this is dropped.
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    return spawnSync('bash', ['-c', probe.command], { cwd: wt, env, stdio: 'ignore', timeout: 600000 }).status === 0;
+  } finally {
+    spawnSync('git', ['-C', repo, 'worktree', 'remove', '--force', wt], { stdio: 'ignore' });
+    // A worktree Windows still holds open (EPERM) must not end a mint that has run for minutes: leave the folder and
+    // say so.
+    try { fs.rmSync(wt, { recursive: true, force: true }); } catch (e) { console.error(`grade: could not remove ${wt} (${e.code}); delete it by hand`); }
+  }
+}
+// A minted fixture's self-check, against a local clone, naming every problem: each entry's regex matches the
+// source's own words, its locator's file exists at head, and its probe, where given, fails at head and passes at
+// its fix commit. A fixture mined from history asks more of every entry: its regex is built from the fix's own
+// subject, so matching its source proves nothing. The entry needs a test probe whose file is at head (a refactor
+// or a format fix has no test to fail; a test new since head tests something new); the test failing at head and
+// passing at the fix is the evidence, and the subject is not read, since many subjects say what changed, not that
+// it fixed something.
+export const HISTORY_SOURCE = 'mined from history';
+export function selfCheck(fixture, repoDir) {
+  if (!gitOk(repoDir, 'cat-file', '-e', `${fixture.head}^{commit}`)) return [`head ${fixture.head} is not in ${repoDir}`];
+  const history = fixture.source.startsWith(HISTORY_SOURCE);
+  const problems = [];
+  for (const e of fixture.key) {
+    const words = e.source ?? fixture.source;
+    if (!new RegExp(e.match, 'i').test(words)) problems.push(`${e.id}: match does not match its source`);
+    if (e.locator.file && !gitOk(repoDir, 'cat-file', '-e', `${fixture.head}:${e.locator.file}`)) problems.push(`${e.id}: ${e.locator.file} is not at head`);
+    if (history && e.probe?.kind !== 'test') problems.push(`${e.id}: no test probe, which a fixture mined from history needs`);
+    if (e.probe?.kind === 'test') {
+      if (history && !gitOk(repoDir, 'cat-file', '-e', `${fixture.head}:${e.probe.file}`)) problems.push(`${e.id}: its test ${e.probe.file} is not at head`);
+      if (!e.fix_commit) problems.push(`${e.id}: a test probe needs a fix commit`);
+      // A probe that passes at head has failed already: the fix commit's run (minutes, for some suites) is skipped.
+      else if (probePasses(repoDir, fixture.head, e.probe, e.fix_commit)) problems.push(`${e.id}: the probe passes at head`);
+      else if (!probePasses(repoDir, e.fix_commit, e.probe, null)) problems.push(`${e.id}: the probe fails at the fix commit`);
+    }
+  }
+  return problems;
+}
+// Ready when the self-check finds nothing. A fixture mined from history keeps the entries that pass and drops the
+// rest (listed under `dropped`), so one bad sibling never drafts a real fix; it is a draft when none passes, or its
+// head is missing. Any other fixture is a draft on any problem, listed under `self_check`. A ready fixture mined
+// from history is held (`review: "pending"`) until a person reads it and runs `approve`: a passing test is the
+// history's reading, and a feature whose test failed at that head passes it too.
+export function writeMinted(fixture, repoDir, outDir) {
+  const problems = selfCheck(fixture, repoDir);
+  const mine = (e) => problems.some((p) => p.startsWith(`${e.id}: `));
+  const whole = problems.some((p) => !fixture.key.some((e) => p.startsWith(`${e.id}: `)));
+  const history = fixture.source.startsWith(HISTORY_SOURCE);
+  const kept = history && !whole ? fixture.key.filter((e) => !mine(e)) : [];
+  const held = history ? { review: 'pending' } : {};
+  const f = kept.length
+    ? { ...fixture, key: kept, status: 'ready', ...held, ...(problems.length ? { dropped: problems } : {}) }
+    : { ...fixture, status: problems.length ? 'draft' : 'ready', ...(problems.length ? { self_check: problems } : held) };
+  checkFixture(f, f.id);
+  const dir = path.join(outDir, f.id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'fixture.json'), JSON.stringify(f, null, 2) + '\n');
+  return f;
+}
+// A person's word that a held fixture's key names real faults: its review becomes "approved <date>". Only a ready
+// fixture that is held can be approved.
+export function approve(file) {
+  const f = readFixture(file);
+  if (f.status !== 'ready' || f.review !== 'pending') throw new GradeError(`refused: ${f.id} is not a ready fixture held for review`);
+  const out = { ...f, review: `approved ${today()}` };
+  fs.writeFileSync(file, JSON.stringify(out, null, 2) + '\n');
+  return out;
+}
+// Two of a subject's longest words, both required in either order: the fix commit's own words, loose enough to
+// match a reviewer who describes the same fault. A subject with no such word matches itself, its regex characters
+// escaped.
+export function wordsRegex(subject) {
+  const words = [...new Set(subject.toLowerCase().match(/[a-z][a-z0-9_-]{3,}/g) ?? [])]
+    .filter((w) => !['this', 'that', 'with', 'from', 'when', 'into', 'fix', 'fixes', 'fixed'].includes(w))
+    .sort((a, b) => b.length - a.length || a.localeCompare(b)).slice(0, 2);
+  return words.map((w) => `(?=[\\s\\S]*\\b${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b)`).join('') || subject.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+// After the SZZ method (Sliwerski, Zimmermann and Zeller, MSR 2005). Each first-parent commit on base lands one
+// pull request: a merge, what its second parent brings in; any other commit (a squash merge), itself. For every
+// non-merge commit reachable from base but a root, blame the lines it changes back to the commits that wrote them;
+// lines from a different pull request, which landed earlier since blame reads only ancestors, make it a fix of that
+// pull request when its subject names a fix or it comes within days of that landing. Each such pull request gets a
+// draft-or-ready clearing-review fixture at its head.
+const NAMES_A_FIX = /\bfix(e[sd])?\b/i;
+// A path as a shell word: left bare when it is plain, else single-quoted.
+const shellWord = (p) => (/^[\w./-]+$/.test(p) ? p : `'${p.replace(/'/g, "'\\''")}'`);
+export function fromHistory(repoDir, { base = 'main', days = 30, repoName = repoDir } = {}) {
+  const prOf = new Map();
+  const firstParent = git(repoDir, 'log', '--first-parent', '--format=%H %ct %P', base);
+  // git blame stops on an ignore-revs file that a setting names and the repository lacks, and no option overrides
+  // it: refuse at once rather than skip every commit.
+  const ignore = spawnSync('git', ['-C', repoDir, 'config', '--get-all', 'blame.ignoreRevsFile'], { encoding: 'utf8' }).stdout ?? '';
+  for (const f of ignore.split('\n').filter(Boolean)) {
+    if (!fs.existsSync(path.resolve(repoDir, f))) throw new GradeError(`blame.ignoreRevsFile names ${f}, which ${repoDir} lacks: create it or unset the setting`);
+  }
+  for (const l of firstParent.split('\n').filter(Boolean)) {
+    const [m, t, p1, p2] = l.split(' ');
+    const pr = p2 ? { m, head: p2, base: p1, t: Number(t) } : { m, head: m, base: p1, t: Number(t) };
+    for (const c of p2 ? git(repoDir, 'rev-list', `${p1}..${p2}`).split('\n').filter(Boolean) : [m]) prOf.set(c, pr);
+  }
+  const commits = git(repoDir, 'log', '--no-merges', '--format=%H %ct %P%x09%s', base).split('\n').filter(Boolean)
+    .map((l) => { const [meta, ...s] = l.split('\t'); const [h, t, p] = meta.split(' '); return { h, t: Number(t), root: !p, subject: s.join('\t') }; });
+  const found = new Map();
+  for (const c of commits) {
+    if (c.root) continue;
+    const named = NAMES_A_FIX.test(c.subject);
+    const blamed = new Set();
+    // The diff's own flags, not the owner's settings, fix its prefixes and colour.
+    const diff = git(repoDir, 'diff', '-U0', '--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/', `${c.h}^`, c.h);
+    let file = null;
+    for (const line of diff.split('\n')) {
+      // Each file's section starts afresh (a name git still quotes, one with a quote mark in it, is read as no file);
+      // git ends a path that holds a space with a tab.
+      if (line.startsWith('diff --git ')) { file = null; continue; }
+      const f = /^--- a\/(.*?)\t?$/.exec(line);
+      if (f) { file = f[1]; continue; }
+      const h = /^@@ -(\d+)(?:,(\d+))? /.exec(line);
+      if (!h || !file || h[2] === '0') continue;
+      const from = Number(h[1]);
+      const to = from + Number(h[2] ?? 1) - 1;
+      // A line from a root commit blames as "^" and 39 characters (whatever blame.showRoot says), so it finds no
+      // pull request: a root has no base to review against.
+      const out = git(repoDir, '-c', 'blame.showRoot=false', 'blame', '-l', '-s', '-L', `${from},${to}`, `${c.h}^`, '--', file);
+      for (const b of out.split('\n')) blamed.add(`${b.slice(0, 40)}\t${file}\t${from}\t${to}`);
+    }
+    const mine = new Map();
+    for (const b of blamed) {
+      const pr = prOf.get(b.split('\t')[0]);
+      if (!pr || pr === prOf.get(c.h) || mine.has(pr)) continue;
+      if (named || (c.t > pr.t && c.t - pr.t <= days * 86400)) mine.set(pr, b);
+    }
+    for (const [pr, b] of mine) {
+      const [, file2, from, to] = b.split('\t');
+      const test = git(repoDir, 'diff', '--name-only', `${c.h}^`, c.h).split('\n').find((p) => /\.test\.(m?js|sh)$/.test(p));
+      const id = `hist-${pr.head.slice(0, 7)}`;
+      const fx = found.get(id) ?? { id, step: 'clearing-review', source: `${HISTORY_SOURCE}: fixes after ${pr.m.slice(0, 7)}`, repo: repoName, head: pr.head, base: pr.base, held_out: [], key: [] };
+      fx.key.push({ id: `fix-${c.h.slice(0, 7)}`, class: 'fixed after merge', match: wordsRegex(c.subject), source: c.subject,
+        locator: { file: file2, lines: [Number(from), Number(to)] }, fix_commit: c.h,
+        ...(test ? { probe: { kind: 'test', file: test, command: test.endsWith('.sh') ? `bash ${shellWord(test)}` : `node --test ${shellWord(test)}` } } : {}) });
+      found.set(id, fx);
+    }
+  }
+  return [...found.values()];
+}
+
 // ---- command line
 
 const USAGE = `usage:
@@ -474,6 +641,9 @@ const USAGE = `usage:
   grade.mjs leaks <transcript> <fixture.json> [--later <file of shas>] [--examples-root <dir>]
   grade.mjs probes <fixture.json> --clone <repo dir> --oracle <file>
   grade.mjs handoff <block file> <ground-truth output file> [--coldstart --questions <n>]
+  grade.mjs mint <fixture.json draft> --clone <repo dir> [--out <dir>]
+  grade.mjs mint --from-history <repo dir> [--base <branch>] [--days <n>] [--name <repo>] [--out <dir>]
+  grade.mjs approve <fixture.json>
   grade.mjs table [--since <date>]`;
 
 export function parseArgs(argv, flags) {
@@ -501,6 +671,7 @@ const commands = {
     const clash = without.filter((w) => fixture.held_out.includes(w));
     if (clash.length) throw new GradeError(`refused: ${clash.join(', ')} is held out of ${fixture.id}, so an arm without it measures leakage, not help`);
     if (fixture.status === 'draft') throw new GradeError(`refused: ${fixture.id} is a draft fixture`);
+    if (fixture.review === 'pending') throw new GradeError(`refused: ${fixture.id} is held until a person approves it (grade.mjs approve)`);
     const report = read(pos[1]);
     const run = opt.run ?? null;
     // A run scored again keeps the verdicts its last row settled (the guard probe's among them); the file's win.
@@ -562,6 +733,31 @@ const commands = {
     appendRow(opt.coldstart ? { kind: 'coldstart', contradictions: found.length, questions: Number(opt.questions ?? 0), found }
       : { kind: 'handoff', contradictions: found.length, found });
     return found.length ? 1 : 0;
+  },
+  mint(argv) {
+    const { pos, opt } = parseArgs(argv, { clone: 1, out: 1, 'from-history': 1, base: 1, days: 1, name: 1 });
+    const out = opt.out ?? localDir();
+    if (opt['from-history']) {
+      const repo = opt['from-history'];
+      const minted = fromHistory(repo, { base: opt.base ?? 'main', days: Number(opt.days ?? 30), repoName: opt.name ?? repo })
+        .map((f) => writeMinted(f, repo, out));
+      for (const f of minted) console.log(`${f.status}${f.review === 'pending' ? ' (held for review)' : ''} ${f.id}: ${f.key.length} key entries${f.self_check ? ` (${f.self_check.join('; ')})` : ''}${f.dropped ? `; dropped: ${f.dropped.join('; ')}` : ''}`);
+      console.log(`minted: ${minted.length}, ready and held for review: ${minted.filter((f) => f.status === 'ready').length}`);
+      return 0;
+    }
+    if (pos.length !== 1 || !opt.clone) throw new GradeError(USAGE);
+    let draft;
+    try { draft = JSON.parse(read(pos[0])); } catch (e) { throw e instanceof GradeError ? e : new GradeError(`${pos[0]}: not JSON`); }
+    const f = writeMinted(checkFixture(draft, pos[0]), opt.clone, out);
+    console.log(`${f.status} ${f.id}${f.self_check ? `: ${f.self_check.join('; ')}` : ''}`);
+    return f.status === 'ready' ? 0 : 1;
+  },
+  approve(argv) {
+    const { pos } = parseArgs(argv, {});
+    if (pos.length !== 1) throw new GradeError(USAGE);
+    const f = approve(pos[0]);
+    console.log(`${f.id}: ${f.review}`);
+    return 0;
   },
   table(argv) {
     const { opt } = parseArgs(argv, { since: 1 });

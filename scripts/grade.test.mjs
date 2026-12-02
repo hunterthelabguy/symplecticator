@@ -463,3 +463,236 @@ test('handoff CLI: exit 1 and a row with the count; a cold start row carries its
   const rows = G.readRows(h);
   assert.deepEqual(rows.map((x) => [x.kind, x.contradictions, x.questions]), [['handoff', 1, undefined], ['coldstart', 0, 3]]);
 });
+
+// ---- T5: minting
+
+// A repo whose main has: base (lines 1 and 2); a merged PR adding a bug as line 3 of lib.mjs, with a test too weak
+// to see it; a fix commit that changes line 3, and line 1 (from base, not the PR), and makes the test see the bug.
+// blame.showRoot is on, as an owner may set it: a root commit's lines must still find no pull request. Each commit
+// is dated a day after the last, so the fix lands a day after the merge on any machine. lib names the library file.
+function historyRepo(t, lib = 'lib.mjs', testFile = 'lib.test.mjs') {
+  const dir = tmp(t);
+  let day = 0;
+  const g = (...a) => {
+    day++;
+    const when = `2030-01-${String(day).padStart(2, '0')}T00:00:00`;
+    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t', '-c', 'core.autocrlf=false', '-c', 'init.defaultBranch=main', '-C', dir, ...a],
+      { encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when } });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  g('init', '-q');
+  g('config', 'blame.showRoot', 'true');
+  const test = (call, want) => `import { half } from './${lib}';\nimport assert from 'node:assert';\nimport { test } from 'node:test';\ntest('half', () => assert.equal(${call}, ${want}));\n`;
+  fs.writeFileSync(path.join(dir, lib), 'export const add = (a, b) => a + b;\nexport const mul = (a, b) => a * b;\n');
+  g('add', '-A'); g('commit', '-qm', 'base');
+  g('checkout', '-qb', 'pr');
+  fs.appendFileSync(path.join(dir, lib), 'export const half = (x) => x / 3;\n');
+  fs.writeFileSync(path.join(dir, testFile), test('half(0)', 0));
+  g('add', '-A'); g('commit', '-qm', 'Add half');
+  g('checkout', '-q', 'main');
+  g('merge', '-q', '--no-ff', '-m', 'Merge pull request #1 from pr', 'pr');
+  fs.writeFileSync(path.join(dir, lib), 'export const add = (a, b) => b + a;\nexport const mul = (a, b) => a * b;\nexport const half = (x) => x / 2;\n');
+  fs.writeFileSync(path.join(dir, testFile), test('half(4)', 2));
+  g('add', '-A'); g('commit', '-qm', 'Fix half dividing by three');
+  return { dir, g };
+}
+
+test('wordsRegex: the two longest words of a subject but stop words, both required, in either order; a subject with none matches itself', () => {
+  const re = new RegExp(G.wordsRegex('Fix half dividing by three'), 'i');
+  assert.equal(G.wordsRegex('Fix half dividing by three'), '(?=[\\s\\S]*\\bdividing\\b)(?=[\\s\\S]*\\bthree\\b)');
+  assert.ok(re.test('Major: three is the wrong divisor; dividing by it halves nothing'));
+  assert.ok(!re.test('Major: dividing is wrong'));
+  assert.equal(G.wordsRegex('Fixed sign flip'), '(?=[\\s\\S]*\\bflip\\b)(?=[\\s\\S]*\\bsign\\b)');
+  assert.equal(G.wordsRegex('fix: [x'), 'fix: \\[x');
+  assert.ok(new RegExp(G.wordsRegex('Fix (#3)'), 'i').test('Fix (#3)'));
+});
+
+test('fromHistory and selfCheck: the fix blames to the PR; the fix\'s test fails at the PR head and passes at the fix; every problem is named', (t) => {
+  const { dir, g } = historyRepo(t);
+  const all = G.fromHistory(dir, { repoName: 'local/proj' });
+  const pr = g('rev-parse', 'pr');
+  assert.deepEqual(all.map((f) => f.id), [`hist-${pr.slice(0, 7)}`], 'line 1 blames to the root commit, which is no pull request');
+  const [f] = all;
+  assert.equal(f.head, pr);
+  assert.equal(f.key.length, 1);
+  assert.deepEqual(f.key[0].locator, { file: 'lib.mjs', lines: [3, 3] });
+  assert.deepEqual(f.key[0].probe, { kind: 'test', file: 'lib.test.mjs', command: 'node --test lib.test.mjs' });
+  assert.deepEqual(G.selfCheck(f, dir), [], 'the PR\'s own weak test passes at head; the fix\'s copy fails there');
+  const out = tmp(t);
+  const minted = G.writeMinted(f, dir, out);
+  assert.deepEqual([minted.status, minted.review], ['ready', 'pending'], 'a ready history fixture is held for review');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(out, f.id, 'fixture.json'), 'utf8')).status, 'ready');
+  const k = f.key[0].id;
+  const broken = { ...f, key: [{ ...f.key[0], match: 'nothing like it' }, { ...f.key[0], id: 'b', locator: { file: 'gone.mjs', lines: [1, 1] } }] };
+  assert.deepEqual(G.selfCheck(broken, dir), [`${k}: match does not match its source`, 'b: gone.mjs is not at head']);
+  assert.equal(G.writeMinted({ ...broken, id: 'broken' }, dir, out).status, 'draft');
+  const noFix = { ...f, key: [{ ...f.key[0], fix_commit: undefined }] };
+  assert.deepEqual(G.selfCheck(noFix, dir), [`${k}: a test probe needs a fix commit`]);
+  const passesAtHead = { ...f, head: g('rev-parse', 'HEAD') };
+  assert.deepEqual(G.selfCheck(passesAtHead, dir), [`${k}: the probe passes at head`]);
+  const failsAtFix = { ...f, key: [{ ...f.key[0], probe: { ...f.key[0].probe, command: 'exit 1' } }] };
+  assert.deepEqual(G.selfCheck(failsAtFix, dir), [`${k}: the probe fails at the fix commit`]);
+  const gone = '0'.repeat(40);
+  assert.deepEqual(G.selfCheck({ ...f, head: gone }, dir), [`head ${gone} is not in ${dir}`], 'a missing head is the only problem named');
+});
+
+test('history readiness: a fix whose subject names no fix is ready on its test alone', (t) => {
+  const { dir } = historyRepo(t);
+  const [f] = G.fromHistory(dir, { repoName: 'local/proj' });
+  // The subject says what changed, not that it fixed something; the test fails at head and passes at the fix.
+  const plain = { ...f, id: 'plain', key: [{ ...f.key[0], source: 'Halve by two', match: G.wordsRegex('Halve by two') }] };
+  const m = G.writeMinted(plain, dir, tmp(t));
+  assert.deepEqual([m.status, m.self_check, m.dropped], ['ready', undefined, undefined]);
+});
+
+test('history readiness: an entry counts only when its test is at head; failing entries are dropped; none left, or no head, is a draft', (t) => {
+  const { dir, g } = historyRepo(t);
+  const [f] = G.fromHistory(dir, { repoName: 'local/proj' });
+  const e = f.key[0];
+  const out = tmp(t);
+  // A test new since head: at the base commit, lib.test.mjs is not there yet.
+  const root = g('rev-list', '--max-parents=0', 'HEAD');
+  assert.deepEqual(G.writeMinted({ ...f, id: 'new-test', head: root }, dir, out).self_check, [`${e.id}: its test lib.test.mjs is not at head`]);
+  // One entry passes and one fails: the failing one is dropped, and the fixture is ready on the other.
+  const two = G.writeMinted({ ...f, id: 'two', key: [e, { ...e, id: 'b', probe: { ...e.probe, command: 'exit 1' } }] }, dir, out);
+  assert.deepEqual([two.status, two.key.map((x) => x.id), two.dropped], ['ready', [e.id], ['b: the probe fails at the fix commit']]);
+  assert.equal(G.writeMinted({ ...f, id: 'gone', head: '0'.repeat(40) }, dir, out).status, 'draft');
+});
+
+test('probe cleanup: a probe worktree that cannot be removed is named, and the check goes on', (t) => {
+  const { dir } = historyRepo(t);
+  const [f] = G.fromHistory(dir);
+  const saved = [fs.rmSync, console.error];
+  const said = [];
+  fs.rmSync = (p, o) => { if (String(p).includes('grade-probe-')) throw Object.assign(new Error('held open'), { code: 'EPERM' }); return saved[0](p, o); };
+  console.error = (m) => said.push(String(m));
+  try {
+    assert.deepEqual(G.selfCheck(f, dir), []);
+  } finally {
+    [fs.rmSync, console.error] = saved;
+  }
+  assert.equal(said.length, 2);
+  assert.match(said[0], /^grade: could not remove .*grade-probe-\S* \(EPERM\); delete it by hand$/);
+});
+
+test('fromHistory: past the window, only a commit whose subject names a fix is read as one', (t) => {
+  const { dir } = historyRepo(t);
+  const amend = (subject) => {
+    const r = spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t', 'commit', '-q', '--amend', '-m', subject, '--date', '2099-01-01T00:00:00'], { env: { ...process.env, GIT_COMMITTER_DATE: '2099-01-01T00:00:00' } });
+    assert.equal(r.status, 0, String(r.stderr));
+  };
+  amend('Tidy half');
+  assert.deepEqual(G.fromHistory(dir, { days: 30 }), []);
+  amend('Fix half dividing by three');
+  assert.equal(G.fromHistory(dir, { days: 30 }).length, 1);
+});
+
+// A repo for the pull-request rules: a squash merge S adds a bug; a pull request P adds a second bug, fixes it in
+// its own next commit, then fixes S's with a new shell test; after P merges, a refactor with no test renames P's
+// line.
+function rulesRepo(t) {
+  const dir = tmp(t);
+  const at = (day) => ({ ...process.env, GIT_AUTHOR_DATE: `2030-01-0${day}T00:00:00`, GIT_COMMITTER_DATE: `2030-01-0${day}T00:00:00` });
+  const g = (day, ...a) => {
+    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t', '-c', 'core.autocrlf=false', '-c', 'init.defaultBranch=main', '-C', dir, ...a], { encoding: 'utf8', env: at(day) });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const lib = (...lines) => fs.writeFileSync(path.join(dir, 'lib.mjs'), lines.map((l) => `export const ${l};\n`).join(''));
+  g(1, 'init', '-q');
+  lib('a = 1');
+  g(1, 'add', '-A'); g(1, 'commit', '-qm', 'base');
+  const root = g(1, 'rev-parse', 'HEAD');
+  lib('a = 1', 'b = 3');
+  g(2, 'commit', '-qam', 'Add b (#2)');
+  const s = g(2, 'rev-parse', 'HEAD');
+  g(3, 'checkout', '-qb', 'p');
+  lib('a = 1', 'b = 3', 'c = 30');
+  g(3, 'commit', '-qam', 'Add c');
+  lib('a = 1', 'b = 3', 'c = 3');
+  g(4, 'commit', '-qam', 'Fix c typo');
+  lib('a = 1', 'b = 2', 'c = 3');
+  fs.writeFileSync(path.join(dir, 'lib.test.sh'), "grep -q 'b = 2' lib.mjs\n");
+  g(5, 'add', '-A'); g(5, 'commit', '-qm', 'Fix b off by one');
+  const p = g(5, 'rev-parse', 'HEAD');
+  g(6, 'checkout', '-q', 'main');
+  g(6, 'merge', '-q', '--no-ff', '-m', 'Merge pull request #3 from p', 'p');
+  lib('a = 1', 'b = 2', 'cee = 3');
+  g(7, 'commit', '-qam', 'Rename c for readability');
+  return { dir, root, s, p, refactor: g(7, 'rev-parse', 'HEAD') };
+}
+
+test('fromHistory: every commit is read; a squash merge is a pull request; a fix in its own pull request is not; a shell test runs in bash; no test, or one new since head, is a draft', (t) => {
+  const { dir, root, s, p, refactor } = rulesRepo(t);
+  const all = G.fromHistory(dir, { repoName: 'local/r' });
+  assert.deepEqual(all.map((f) => [f.id, f.head, f.base, f.key.map((e) => e.fix_commit)]), [
+    [`hist-${p.slice(0, 7)}`, p, s, [refactor]],
+    [`hist-${s.slice(0, 7)}`, s, root, [p]],
+  ]);
+  assert.deepEqual(all[1].key[0].probe, { kind: 'test', file: 'lib.test.sh', command: 'bash lib.test.sh' });
+  const out = tmp(t);
+  assert.deepEqual(all.map((f) => G.writeMinted(f, dir, out)).map((f) => [f.status, f.self_check]), [
+    ['draft', [`fix-${refactor.slice(0, 7)}: no test probe, which a fixture mined from history needs`]],
+    ['draft', [`fix-${p.slice(0, 7)}: its test lib.test.sh is not at head`]],
+  ]);
+});
+
+test('mint CLI: fixtures mined from history land in grading/local, held; score refuses one until approve; approve takes only a held ready one', (t) => {
+  const h = tmp(t);
+  const { dir, g } = historyRepo(t);
+  const id = `hist-${g('rev-parse', 'pr').slice(0, 7)}`;
+  const r = cli(h, 'mint', '--from-history', dir, '--name', 'local/proj');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, new RegExp(`ready \\(held for review\\) ${id}: 1 key entries\\nminted: 1, ready and held for review: 1`));
+  const file = path.join(h, 'grading', 'local', id, 'fixture.json');
+  assert.deepEqual(['status', 'review'].map((k) => JSON.parse(fs.readFileSync(file, 'utf8'))[k]), ['ready', 'pending']);
+  assert.ok(!fs.existsSync(path.join(h, 'grading', 'fixtures')));
+  const rep = put(h, 'r.md', '## Major\n\n- dividing by three\n');
+  const held = cli(h, 'score', file, rep);
+  assert.equal(held.status, 2);
+  assert.match(held.stderr, new RegExp(`refused: ${id} is held until a person approves it`));
+  const ok = cli(h, 'approve', file);
+  assert.equal(ok.stdout, `${id}: approved 2030-01-02\n`);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).review, 'approved 2030-01-02');
+  assert.equal(cli(h, 'score', file, rep).status, 0);
+  assert.match(cli(h, 'approve', file).stderr, new RegExp(`refused: ${id} is not a ready fixture held for review`), 'approved once');
+  const draft = put(h, 'd.json', JSON.stringify(fixture({ status: 'draft', review: 'pending' })));
+  assert.equal(cli(h, 'approve', draft).status, 2, 'a draft is never approved');
+});
+
+test('history: a path with a space and an accent, and git settings that change what git prints, mine the same fix', (t) => {
+  const { dir, g } = historyRepo(t, 'my café.mjs', 'my lib.test.mjs');
+  for (const [k, v] of [['diff.noprefix', 'true'], ['color.ui', 'always'], ['diff.mnemonicPrefix', 'true'], ['core.quotePath', 'true']]) g('config', k, v);
+  const [f, ...rest] = G.fromHistory(dir);
+  assert.deepEqual(rest, []);
+  assert.deepEqual([f.key[0].locator, f.key[0].probe.command], [{ file: 'my café.mjs', lines: [3, 3] }, "node --test 'my lib.test.mjs'"]);
+  assert.deepEqual(G.selfCheck(f, dir), [], 'the quoted probe runs');
+  // An ignore-revs file the settings name and the repository lacks stops git blame: refused, not mined as nothing.
+  g('config', 'blame.ignoreRevsFile', '.no-such-file');
+  assert.throws(() => G.fromHistory(dir), (e) => e instanceof G.GradeError && /blame\.ignoreRevsFile names \.no-such-file/.test(e.message));
+  // A folder that is not a repository: git's own words, as a refusal.
+  assert.throws(() => G.fromHistory(tmp(t)), (e) => e instanceof G.GradeError && /^git log in .*: fatal: not a git repository/.test(e.message));
+});
+
+test('selfCheck: an escape fixture\'s test may be new since head; a history fixture\'s may not', (t) => {
+  const { dir, g } = historyRepo(t);
+  const [f] = G.fromHistory(dir);
+  const root = g('rev-list', '--max-parents=0', 'HEAD');
+  assert.deepEqual(G.selfCheck({ ...f, source: 'an escape', head: root }, dir), []);
+  assert.deepEqual(G.selfCheck({ ...f, head: root }, dir), [`${f.key[0].id}: its test lib.test.mjs is not at head`]);
+});
+
+test('fromHistory: a commit made before a pull request landed, on another branch, is no fix of it unless its subject names one', (t) => {
+  const { dir, g } = historyRepo(t);
+  // Undo the fix, then branch from the pull request before its merge, change its line there, and land that later.
+  g('reset', '-q', '--hard', 'HEAD~1');
+  g('checkout', '-q', '-b', 'early', 'pr');
+  fs.writeFileSync(path.join(dir, 'lib.mjs'), 'export const add = (a, b) => a + b;\nexport const mul = (a, b) => a * b;\nexport const half = (x) => x / 4;\n');
+  const when = '2029-12-31T00:00:00';
+  const c = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t', '-C', dir, 'commit', '-qam', 'Quarter half'], { env: { ...process.env, GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when } });
+  assert.equal(c.status, 0, String(c.stderr));
+  g('checkout', '-q', 'main');
+  g('merge', '-q', '--no-ff', '-m', 'Merge pull request #2 from early', 'early');
+  assert.deepEqual(G.fromHistory(dir), []);
+});
