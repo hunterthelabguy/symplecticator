@@ -162,6 +162,13 @@ counts `Ruling (Claude)` entries logged. For a
 session that spans several repos, the header lists each repo and its commit, the
 Ground truth line names every repo path (as `~/...`), and the paragraphs stay singular.
 
+Before emitting, check the block against the ground truth you just ran:
+save the block and that output to scratch files and run
+`node ~/.claude/scripts/grade.mjs handoff <block file> <ground truth file>`.
+Each `contradiction:` line is a claim the facts do not back: fix it in the
+block. Run the check once; its row in `~/.claude/grades.jsonl` records what
+the first draft got wrong, which is the grade.
+
 ## 5. Human handoff (opt-in: only when the hint says "human")
 
 The reader is the owner at a later time, or a successor; not an agent. This is a
