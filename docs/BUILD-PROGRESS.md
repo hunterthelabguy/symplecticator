@@ -15,7 +15,7 @@ quoted the charter's first line, so T8 step 3 stands as written.
 | T1 | done (merged 28e28e3) | b4cf9bd | integration verify green; review approved, 3 important + 5 minor plan-test gaps to batch |
 | T2 | done (merged ee6a293) | 0ac6fe9 | integration verify green (grade 17/17); review approved, 5 minor plan-test gaps to batch |
 | T3 | done (merged 61dd9ac) | e55f209 | integration verify green (grade 19/19); review approved, recall figures re-measured true, 6 minor gaps to batch |
-| T4 | done (merged 81b46ba) | e979447 | integration verify green (grade 24/24); review approved, 3 important spec gaps + minors to batch |
+| T4 | merged 81b46ba, verify rerunning | e979447 | first verify void (script clobbered) (grade 24/24); review approved, 3 important spec gaps + minors to batch |
 | T5 | running (pipelined on e979447) | | |
 | T6 | todo | | |
 | T7 | todo | | |
@@ -45,3 +45,12 @@ Spawned: 10 (probe; T1 to T4 impl and review; T5 impl). Resumed: 0.
   task reviewer instead runs a header-line generator against true blocks;
   why: there is no old behaviour to compare; cost if wrong: a class of
   true blocks called false escapes to the clearing review.
+
+## Findings for the /build skill
+- Shared scratch folder: subagents wrote into the controller's scratchpad;
+  T5's implementer replaced the controller's `verify.sh`, so the post-merge
+  verify at 81b46ba died at line 11 and proved nothing. The T2 (ee6a293) and
+  T3 (61dd9ac) runs read to the end, each printing `VERIFY-GREEN <sha>`; T1's
+  first run stopped at a grep and its remaining checks were run by hand.
+  The controller now verifies from a private `ctl/` folder. Fix for the
+  skill: give each agent its own scratch folder in its brief.
