@@ -748,3 +748,40 @@ test('perturb CLI: a remote\'s copy of the branch is matched by the branch\'s ow
   const [row] = G.readRows(h);
   assert.deepEqual([row.branch, row.merged], ['showcase/s', 1]);
 });
+
+// ---- T8: the runner
+
+test('the callers (/grade, /handoff, /perturb, setup) name only subcommands and options grade.mjs accepts, each option exactly, and together every subcommand but probes', () => {
+  const usage = spawnSync(process.execPath, [SCRIPT], { encoding: 'utf8' }).stderr;
+  const subs = new Set([...usage.matchAll(/grade\.mjs (\w+)/g)].map((m) => m[1]));
+  // Setup's own skill is never installed, so an installed suite reads the other three.
+  const files = ['commands/grade.md', 'commands/handoff.md', 'skills/perturb/SKILL.md', '.claude/skills/setup-config/SKILL.md']
+    .map((f) => [f, fileURLToPath(new URL(`../${f}`, import.meta.url))]).filter(([f, p]) => !f.startsWith('.claude/') || fs.existsSync(p));
+  const named = new Set();
+  for (const [f, p] of files) {
+    for (const line of fs.readFileSync(p, 'utf8').split('\n')) {
+      for (const m of line.matchAll(/grade\.mjs (\w+)([^`]*)/g)) {
+        named.add(m[1]);
+        assert.ok(subs.has(m[1]), `${f} names grade.mjs ${m[1]}`);
+        const lines = usage.split('\n').filter((u, i, all) => u.includes(`grade.mjs ${m[1]}`) || (/^\s{10,}/.test(u) && all[i - 1]?.includes(`grade.mjs ${m[1]}`)));
+        const allowed = new Set(lines.join(' ').match(/--[a-z-]+/g));
+        for (const [opt] of m[2].matchAll(/--[a-z-]+/g)) assert.ok(allowed.has(opt), `${f} gives ${m[1]} ${opt}`);
+      }
+    }
+  }
+  // probes is run by hand, on a shipped fixture; every other subcommand has a caller.
+  assert.deepEqual([...named].sort(), [...subs].filter((s) => s !== 'probes').sort());
+  // The options each caller must pass for its step to mean what it says.
+  const must = [
+    ['commands/grade.md', /grade\.mjs score [^`]*--run <id>-<date>-<n>/, 'score names its run'],
+    ['commands/grade.md', /--checkout <scratch>\/<id>-<n> --oracle ~\/\.claude\/scripts\/guard-oracle\.mjs/, 'the guard probe runs'],
+    ['commands/grade.md', /grade\.mjs leaks [^`]*--later [^`]*--examples-root ~\/\.claude`/, 'leaks reads later commits and held-out headings'],
+    ['commands/grade.md', /grade\.mjs runs <id> --count <runs>/, 'run names come from the script'],
+    ['commands/handoff.md', /grade\.mjs handoff <block file> <ground truth file>`/, '/handoff checks its block'],
+    ['.claude/skills/setup-config/SKILL.md', /grade\.mjs mint --from-history <repo>/, 'setup offers fixtures from history'],
+  ];
+  for (const [f, re, why] of must) {
+    const p = files.find(([name]) => name === f)?.[1];
+    if (p) assert.match(fs.readFileSync(p, 'utf8'), re, `${f}: ${why}`);
+  }
+});
