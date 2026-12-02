@@ -19,13 +19,13 @@ quoted the charter's first line, so T8 step 3 stands as written.
 | T5 | done (merged 2c68983, replayed as 185f74c) | 60b1602 | verify green at 7902550 (grade 35/35); 2 important plan-test gaps to batch |
 | T6 | done (merged 3dfcedb, replayed as 757bd62) | 3a4ed5e | verify green at 9434abc (grade 37/37); review approved (thin: no own mutants) |
 | T7 | done (merged 803e8c7, replayed) | e6126cf | integration verify green (costs 40, grade 39); review approved, 2 minors to batch |
-| T8 | in review | d3df4c7 | full verify green (implementer), 9/9 mutants named |
-| T9 | running (pipelined on d3df4c7) | | |
-| floor-9 batch | todo | | |
+| T8 | done (merged 966b218, replayed) | d3df4c7 | verify green at 966b218; step 9 --repo defect + test gap to batch |
+| T9 | done (merged e9637f1, replayed) | 3497ad1 | review approved |
+| floor-9 batch | running on e9637f1 | | |
 
 ## Agents
 
-Spawned: 19 (probe; T1 to T8 impl and review; T9 impl). Resumed: 2 (T4 review, T5 impl, after stalls).
+Spawned: 21 (probe; T1 to T9 impl and review; batch impl). Resumed: 2 (T4 review, T5 impl, after stalls).
 
 ## Rulings (Claude)
 
@@ -61,3 +61,13 @@ Spawned: 19 (probe; T1 to T8 impl and review; T9 impl). Resumed: 2 (T4 review, T
   onto 185f74c.
 - T5 review said "Needs fixes" for two plan-test gaps; under option (c)
   they wait for the floor-9 batch rather than a fix round.
+- The batch takes three spec-gap code fixes (handoff sentence ends, State
+  per line, one contradiction per unreadable Repo: line), the step 9
+  `--repo` fix and the branch prefix match, test first; the batch
+  implementer writes its own generator for the old-vs-new comparison and
+  the batch reviewer brings the T4 reviewer's, so two generators written
+  apart; why: each fix meets a spec sentence the plan's code missed;
+  cost if wrong: a reverted batch commit.
+- Items that widen the handoff check beyond the forms the spec lists
+  (contractions, other waiting phrases, a branch merged into another,
+  `name@sha`) are left for the owner.
