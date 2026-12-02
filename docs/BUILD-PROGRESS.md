@@ -13,8 +13,8 @@ quoted the charter's first line, so T8 step 3 stands as written.
 | Task | State | Commit | Verify |
 |---|---|---|---|
 | T1 | done (merged 28e28e3) | b4cf9bd | integration verify green; review approved, 3 important + 5 minor plan-test gaps to batch |
-| T2 | running (pipelined on b4cf9bd) | | |
-| T3 | todo | | |
+| T2 | in review | 0ac6fe9 | full verify green (implementer), 14/14 mutants named |
+| T3 | running (pipelined on 0ac6fe9) | | |
 | T4 | todo | | |
 | T5 | todo | | |
 | T6 | todo | | |
@@ -25,7 +25,7 @@ quoted the charter's first line, so T8 step 3 stands as written.
 
 ## Agents
 
-Spawned: 4 (probe, T1 impl, T1 review, T2 impl). Resumed: 0.
+Spawned: 6 (probe; T1 impl, review; T2 impl, review; T3 impl). Resumed: 0.
 
 ## Rulings (Claude)
 
@@ -36,3 +36,7 @@ Spawned: 4 (probe, T1 impl, T1 review, T2 impl). Resumed: 0.
   `after = -1;` also matches the declaration; applied to the heading-branch
   line; why: the only reading where the mutant means what its name says;
   cost if wrong: one mutant measured on the wrong line.
+- T2 red step printed one extra error line the plan does not quote
+  (`grade: unknown option --checkout`), with the same five tests failing;
+  why: a rendering of the same failure, not a different test or value;
+  cost if wrong: none, the green step and mutants pin the behaviour.
