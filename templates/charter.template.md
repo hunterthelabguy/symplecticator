@@ -137,4 +137,5 @@ Each term, at its first `/handoff` and at mid-term: which floor items were
 followed and which are dead weight; which skills fired and which are stale;
 how often the pro-move gate fired; tokens spent beside findings caught and
 escapes, per agent step (the table `node ~/.claude/scripts/costs.mjs table`
-prints). A rule nobody uses is not a rule.
+prints, its Recall column read beside the grader's table, `/grade term`). A
+rule nobody uses is not a rule.
