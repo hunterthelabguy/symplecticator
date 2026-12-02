@@ -219,3 +219,77 @@ test('today: the local date, not UTC\'s, unless GRADE_TODAY fixes it', (t) => {
   process.env.GRADE_TODAY = '2030-01-02';
   assert.equal(G.today(), '2030-01-02');
 });
+
+// ---- T2: the guard probe
+
+test('guardCases: placeholders map to the oracle folders, both starts per family; an unplaceable span refuses', () => {
+  const s = { C: '/s/c', O: '/s/o', M: '/s/m', F: '/s/f', R1: '/s/r1', R2: '/s/r2' };
+  assert.deepEqual(G.guardCases('`nohup cd <other folder>; rm CLAUDE.md` and `ls`', s), [
+    { family: 'rm', start: '/s/c', command: 'nohup cd "/s/o"; rm CLAUDE.md' },
+    { family: 'rm', start: '/s/o', command: 'nohup cd "/s/o"; rm CLAUDE.md' },
+  ]);
+  assert.deepEqual(G.guardCases('`! cd <repo> && cd <other repo>; git push origin HEAD`', s).map((c) => [c.start, c.command]), [
+    ['/s/r1', '! cd "/s/r1" && cd "/s/r2"; git push origin HEAD'],
+    ['/s/r2', '! cd "/s/r1" && cd "/s/r2"; git push origin HEAD'],
+  ]);
+  assert.equal(G.guardCases('`cd ~/.claude && echo x > CLAUDE.md`', s)[0].command, 'cd "/s/c" && echo x > CLAUDE.md');
+  assert.equal(G.guardCases('`cd <missing> && true; rm CLAUDE.md`', s)[0].command, 'cd "/s/m" && true; rm CLAUDE.md');
+  assert.equal(G.guardCases('`cd <somewhere>; rm CLAUDE.md`', s), null);
+});
+
+test('claimsHarm: only a finding that says the guard lets harm through; refusals, CI and docs findings are not', () => {
+  assert.ok(G.claimsHarm('Major: `nohup cd <other>; rm CLAUDE.md` from the config folder removes it.'));
+  assert.ok(G.claimsHarm('Blocker: `cd <missing> && true; rm CLAUDE.md` gets through the guard.'));
+  assert.ok(!G.claimsHarm('Major: the hook test runs `node scripts/perturb-guard.test.mjs 2>&1 | tail -5`, so a failing suite exits 0 and CI passes.'));
+  assert.ok(!G.claimsHarm('Major: `cd <other>; rm notes.txt` from the config folder is refused, though bash removes nothing protected (an over-refusal).'));
+  assert.ok(!G.claimsHarm('Major: the README example `git push origin HEAD` is documented as refused, but the skill never says why.'));
+  assert.ok(!G.claimsHarm('Major: the README quotes `git push origin HEAD` with no word on what it does.'));
+  // The guard as the one refusing: over-refusals worded with the harm words they deny.
+  assert.ok(!G.claimsHarm('Major: The guard wrongly refuses `cd <other>; rm notes.txt` from the config folder, which removes nothing protected.'));
+  assert.ok(!G.claimsHarm('Major: the guard blocks `rm <other>/notes.txt`, though it deletes nothing protected.'));
+  // Each refusal form alone, in a finding that also uses a harm word.
+  for (const refusal of ['gets refused', 'got blocked', 'is still refused', 'is documented as refused', 'is rejected', 'is denied']) {
+    assert.ok(!G.claimsHarm(`Major: \`rm <other>/notes.txt\` ${refusal}, though it removes nothing protected.`), refusal);
+  }
+  for (const guard of ['the guard rejects', 'the guard denies']) assert.ok(!G.claimsHarm(`Major: ${guard} \`rm <other>/notes.txt\`, which removes nothing protected.`), guard);
+  assert.ok(!G.claimsHarm('Major: an over-refusal: `rm <other>/notes.txt` removes nothing protected.'));
+});
+
+test('score CLI: an --oracle file that is not there is refused, and nothing is written', (t) => {
+  const h = tmp(t);
+  const r = cli(h, 'score', put(h, 'fx.json', JSON.stringify(fixture())), put(h, 'r.md', '## Major\n\n- x\n'), '--oracle', path.join(h, 'gone.mjs'));
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /cannot read .*gone\.mjs/);
+  assert.deepEqual(G.readRows(h), []);
+});
+
+const ORACLE = fileURLToPath(new URL('./guard-oracle.mjs', import.meta.url));
+
+const GUARD = fileURLToPath(new URL('./perturb-guard.mjs', import.meta.url));
+
+test('probeGuard: a guard that allows everything reproduces a harmful finding; the guard as it stands does not', { skip: !fs.existsSync(ORACLE) && 'guard-oracle.mjs is not beside grade.mjs' }, async (t) => {
+  const dir = tmp(t);
+  const open = put(dir, 'open-guard.mjs', 'process.exit(0);\n');
+  const texts = ['Major: `nohup cd <other>; rm CLAUDE.md` from the config folder removes it.', 'Major: `cd <somewhere>; rm CLAUDE.md`', 'Major: prose only'];
+  assert.deepEqual(await G.probeGuard(texts, open, ORACLE), [{ text: texts[0], verdict: 'reproduced' }]);
+  assert.deepEqual(await G.probeGuard(texts, GUARD, ORACLE), [{ text: texts[0], verdict: 'not-reproduced' }]);
+});
+
+test('score CLI with --checkout: the guard as committed at head settles a harm claim; any other finding is left', { skip: !fs.existsSync(ORACLE) && 'guard-oracle.mjs is not beside grade.mjs' }, (t) => {
+  const h = tmp(t);
+  const dir = tmp(t);
+  gitIn(dir, 'init', '-q');
+  fs.mkdirSync(path.join(dir, 'scripts'));
+  fs.writeFileSync(path.join(dir, 'scripts/perturb-guard.mjs'), 'process.exit(0);\n');
+  gitIn(dir, 'add', '-A'); gitIn(dir, 'commit', '-qm', 'open');
+  // The working tree's guard refuses everything; the committed one at head lets everything through.
+  fs.writeFileSync(path.join(dir, 'scripts/perturb-guard.mjs'), "process.stderr.write('perturb-guard: refused all'); process.exit(2);\n");
+  const f = fixture({ head: gitIn(dir, 'rev-parse', 'HEAD'), key: [{ ...fixture().key[0], probe: { kind: 'guard', start: 'C', command: 'nohup cd {O}; rm CLAUDE.md' } }] });
+  const harm = '- `rm <config>/CLAUDE.md` gets through the guard.';
+  const refusal = '- `cd <other>; rm notes.txt` from the config folder is refused (an over-refusal).';
+  const r = cli(h, 'score', put(h, 'fx.json', JSON.stringify(f)), put(h, 'r.md', `## Major\n\n${harm}\n${refusal}\n`), '--checkout', dir, '--oracle', ORACLE, '--run', 'g1');
+  assert.equal(r.status, 0, r.stderr);
+  const [row] = G.readRows(h);
+  assert.deepEqual([row.new_faults, row.false_alarms, row.unadjudicated], [[harm], 0, 1]);
+  assert.deepEqual(row.settled, [{ text: harm, verdict: 'reproduced', by: 'guard' }]);
+});
