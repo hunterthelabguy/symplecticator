@@ -621,11 +621,11 @@ test('6.4: table prints every column per step, the totals and the unlinked escap
   const dir = folder(t);
   write(dir, TABLE);
   assert.equal(C.table(at(dir)).out, [
-    '| Step | Runs | Fresh | Min | Median | Max | Tokens | Findings | Escapes |',
-    '|---|---|---|---|---|---|---|---|---|',
-    '| draft | 1 | 1 | 555 | 555 | 555 | 555 | - | 1 |',
-    '| implement | 3 | 2 | 100,000 | 200,000 | 300,000 | 450,002 | major 3 (150,001 each), minor 4 (112,501 each), nit 0 | 2 |',
-    '| clearing-review | 1 | 0 | - | - | - | 80,000 | - | 1 |',
+    '| Step | Runs | Fresh | Min | Median | Max | Tokens | Findings | Escapes | Recall |',
+    '|---|---|---|---|---|---|---|---|---|---|',
+    '| draft | 1 | 1 | 555 | 555 | 555 | 555 | - | 1 | - |',
+    '| implement | 3 | 2 | 100,000 | 200,000 | 300,000 | 450,002 | major 3 (150,001 each), minor 4 (112,501 each), nit 0 | 2 | 0.78 |',
+    '| clearing-review | 1 | 0 | - | - | - | 80,000 | - | 1 | - |',
     '',
     'total: 5 runs, 530,557 tokens, 7 escapes',
     'escapes with no linked run: 3',
@@ -636,16 +636,16 @@ test('6.4: the date range is inclusive at both ends; an escape in range counts o
   const dir = folder(t);
   write(dir, TABLE);
   assert.equal(C.table(at(dir), { since: '2030-01-11', until: '2030-01-12' }).out.split('\n').slice(2).join('\n'), [
-    '| implement | 2 | 1 | 300,000 | 300,000 | 300,000 | 350,002 | major 1 (350,002 each), minor 4 (87,501 each) | 1 |',
-    '| clearing-review | 1 | 0 | - | - | - | 80,000 | - | 0 |',
+    '| implement | 2 | 1 | 300,000 | 300,000 | 300,000 | 350,002 | major 1 (350,002 each), minor 4 (87,501 each) | 1 | 0.83 |',
+    '| clearing-review | 1 | 0 | - | - | - | 80,000 | - | 0 | - |',
     '',
     'total: 3 runs, 430,002 tokens, 1 escape',
     'escapes with no linked run: 0',
   ].join('\n'));
   assert.equal(cli('table', '--file', at(dir), '--since', '2030-01-14', '--until', '2030-01-14').stdout, [
-    '| Step | Runs | Fresh | Min | Median | Max | Tokens | Findings | Escapes |',
-    '|---|---|---|---|---|---|---|---|---|',
-    '| draft | 0 | 0 | - | - | - | 0 | - | 1 |',
+    '| Step | Runs | Fresh | Min | Median | Max | Tokens | Findings | Escapes | Recall |',
+    '|---|---|---|---|---|---|---|---|---|---|',
+    '| draft | 0 | 0 | - | - | - | 0 | - | 1 | - |',
     '',
     'total: 0 runs, 0 tokens, 1 escape',
     'escapes with no linked run: 0',
@@ -656,6 +656,21 @@ test('6.4: the date range is inclusive at both ends; an escape in range counts o
   refuses(() => C.table(at(dir), { since: 'january' }), /^table: --since takes an ISO date/);
   refuses(() => C.table(at(dir), { until: '2030-02-30' }), /^table: --until takes an ISO date/);
   assert.match(cli('table', '--file', at(dir), '--model', 'opus-5.5').stderr, /^table: unknown flag --model/);
+});
+
+test('6.4: recall is the findings but nits over those and the escapes, shown only where a run of the step recorded its findings', (t) => {
+  const dir = folder(t);
+  write(dir, [
+    run('0001', '2030-01-10', 100, { step: 'clearing-review', read: 'abc', findings: { major: 1, nit: 5 } }),
+    escape({ id: '2030-01-11-e001', date: '2030-01-11', run: '2030-01-10-0001' }),
+    run('0002', '2030-01-10', 100, { step: 'task-review', read: 'abc', findings: { nit: 3 } }),
+    run('0003', '2030-01-10', 100, { step: 'simplify', read: 'abc' }),
+    escape({ id: '2030-01-11-e002', date: '2030-01-11', run: '2030-01-10-0003' }),
+  ]);
+  const row = (step) => C.table(at(dir)).out.split('\n').find((r) => r.startsWith(`| ${step} |`));
+  assert.match(row('clearing-review'), / \| 1 \| 0\.50 \|$/);
+  assert.match(row('task-review'), / \| 0 \| - \|$/);
+  assert.match(row('simplify'), / \| 1 \| - \|$/);
 });
 
 test('6.5: similar and table skip a line that is not a valid record and say so, unless a later line supersedes it', (t) => {
@@ -690,9 +705,9 @@ test('4.4: a void drops its target and counts as nothing: no run, escape, row, t
     out: 'implement: 1 fresh run, min 100, median 100, max 100 tokens (2030-01-10 to 2030-01-10)\nlast 1:\n  2030-01-10  100  opus-5.5  demo', skipped: 0,
   });
   assert.deepEqual(C.table(at(dir)), { out: [
-    '| Step | Runs | Fresh | Min | Median | Max | Tokens | Findings | Escapes |',
-    '|---|---|---|---|---|---|---|---|---|',
-    '| implement | 1 | 1 | 100 | 100 | 100 | 100 | - | 2 |',
+    '| Step | Runs | Fresh | Min | Median | Max | Tokens | Findings | Escapes | Recall |',
+    '|---|---|---|---|---|---|---|---|---|---|',
+    '| implement | 1 | 1 | 100 | 100 | 100 | 100 | - | 2 | - |',
     '',
     'total: 1 run, 100 tokens, 2 escapes',
     'escapes with no linked run: 0',

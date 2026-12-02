@@ -85,7 +85,11 @@ registered. Before any write, push or commit, stop and ask the owner to run
   refused: say what to click, and the owner tries it.
 - Draw on the `frames` skill for directions the owner's framing hides.
 - Open no pull request: the branch is pushed, never merged. Mining happens
-  in a fresh session, under the full charter.
+  in a fresh session, under the full charter. Say in the closing block's
+  task that once the branch is mined, that session runs
+  `node ~/.claude/scripts/grade.mjs perturb <branch> --repo <repo>` once:
+  it logs the branch's row in `~/.claude/grades.jsonl` (the report's
+  section 5 pieces against the pull requests whose body names the branch).
 
 ## 3. Close
 
