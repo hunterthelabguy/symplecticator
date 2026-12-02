@@ -14,8 +14,8 @@ quoted the charter's first line, so T8 step 3 stands as written.
 |---|---|---|---|
 | T1 | done (merged 28e28e3) | b4cf9bd | integration verify green; review approved, 3 important + 5 minor plan-test gaps to batch |
 | T2 | done (merged ee6a293) | 0ac6fe9 | integration verify green (grade 17/17); review approved, 5 minor plan-test gaps to batch |
-| T3 | running (pipelined on 0ac6fe9) | | |
-| T4 | todo | | |
+| T3 | in review | e55f209 | full verify green (implementer), 7/7 mutants; by-hand probes check as planned |
+| T4 | running (pipelined on e55f209) | | |
 | T5 | todo | | |
 | T6 | todo | | |
 | T7 | todo | | |
@@ -25,7 +25,7 @@ quoted the charter's first line, so T8 step 3 stands as written.
 
 ## Agents
 
-Spawned: 6 (probe; T1 impl, review; T2 impl, review; T3 impl). Resumed: 0.
+Spawned: 8 (probe; T1 to T3 impl and review; T4 impl). Resumed: 0.
 
 ## Rulings (Claude)
 
