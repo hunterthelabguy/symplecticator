@@ -96,7 +96,8 @@ git 2.38 or later, and ssh for SSH remotes; their pull-request checks also
 need the GitHub CLI (`gh`), signed in. Setup checks git and `gh`, and runs
 the scripts' tests on your machine. The ledger and costs scripts need Node
 18.13 or later, and `/perturb`'s guard and the grader need Node too
-(setup checks for it); everything else works without Node, the cost gate included, by hand.
+(setup checks for it); everything else works without Node, the cost gate
+included, by hand.
 
 Setup looks at your existing `~/.claude` first, goes through the primer,
 asks four short rounds of questions (any of them can be skipped), shows you
@@ -321,9 +322,10 @@ own `CLAUDE.md` for these, and ask when one is missing:
 ## Layout
 
 `PRIMER.md` is the required reading. `skills/`, `commands/`, `scripts/` and
-`grading/` (the grader's fixtures) are copied into `~/.claude` by setup; `templates/` holds the charter, addendum and
-settings templates setup fills in; `.claude/skills/setup-config/` is the
-setup skill itself, available only while Claude Code is open in this folder.
+`grading/` (the grader's fixtures) are copied into `~/.claude` by setup;
+`templates/` holds the charter, addendum and settings templates setup fills
+in; `.claude/skills/setup-config/` is the setup skill itself, available only
+while Claude Code is open in this folder.
 
 ## License and credits
 

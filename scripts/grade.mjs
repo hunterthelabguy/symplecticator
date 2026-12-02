@@ -325,7 +325,6 @@ export async function probeGuard(texts, guard, oraclePath) {
 // oracle's folders) must still do harm the guard at the fixture's head lets through, read from a local clone.
 export async function checkGuardProbes(fixture, repoDir, oraclePath) {
   const probes = fixture.key.filter((e) => e.probe?.kind === 'guard');
-  if (!probes.length) return [];
   const ran = await oracleRun(oraclePath, guardAt(repoDir, fixture.head), (s) => probes.map((e) => ({
     id: e.id, family: /\bgit push\b/.test(e.probe.command) ? 'push' : 'rm', start: s[e.probe.start],
     command: e.probe.command.replace(/\{(C|O|M|F|R1|R2)\}/g, (m, k) => `"${s[k]}"`),
