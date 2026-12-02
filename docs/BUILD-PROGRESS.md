@@ -18,14 +18,14 @@ quoted the charter's first line, so T8 step 3 stands as written.
 | T4 | done (merged 81b46ba) | e979447 | verify rerun green at c7a8e9d (grade 24/24) after a void first run (grade 24/24); review approved, 3 important spec gaps + minors to batch |
 | T5 | done (merged 2c68983, replayed as 185f74c) | 60b1602 | verify green at 7902550 (grade 35/35); 2 important plan-test gaps to batch |
 | T6 | done (merged 3dfcedb, replayed as 757bd62) | 3a4ed5e | verify green at 9434abc (grade 37/37); review approved (thin: no own mutants) |
-| T7 | running (pipelined on 3a4ed5e) | | |
-| T8 | todo | | |
+| T7 | in review | e6126cf | full verify green (implementer), 6/6 mutants named |
+| T8 | running (pipelined on e6126cf) | | |
 | T9 | todo | | |
 | floor-9 batch | todo | | |
 
 ## Agents
 
-Spawned: 12 (probe; T1 to T5 impl and review; T6 impl). Resumed: 2 (T4 review, T5 impl, after stalls).
+Spawned: 16 (probe; T1 to T7 impl and review; T8 impl). Resumed: 2 (T4 review, T5 impl, after stalls).
 
 ## Rulings (Claude)
 
