@@ -341,3 +341,125 @@ test('checkGuardProbes: a probe the head guard lets through passes; one it refus
   assert.deepEqual(await G.checkGuardProbes({ ...f, head: open }, dir, ORACLE), []);
   assert.deepEqual(await G.checkGuardProbes({ ...f, head: shut }, dir, ORACLE), [`k1: its probe does no harm, or the guard at ${shut} refuses it`]);
 });
+
+// ---- T4: handoff
+
+// ground-truth.sh's own output (--no-fetch) on scratch repos built to hold each branch state it prints, with the
+// paths, the date and the origin/main line's time made up. feat-g and feat-r landed as rebased copies; feat-h and
+// feat-k are behind their pushed copies; feat-o's commit is on origin/feat-b; feat-m landed and has no worktree, so
+// the script leaves it out; proj's main is a commit ahead of origin; proj2's only worktree is on another branch,
+// so its main has no line.
+const GT = [
+  'GROUND TRUTH, 2030-01-02 09:00 PST (--no-fetch: compared with the last fetch)', '',
+  '== ~/proj',
+  '  origin/main: 29e780f 01-02 08:58 r2',
+  '  worktrees:',
+  '    ~/proj [main]: ahead 1 / behind 0 of origin/main',
+  '    ~/proj-wt/a [feat-a]: = pushed, merged into origin/main',
+  '    ~/proj-wt/b [feat-b]: = pushed, 1 patch(es) not in origin/main',
+  '    ~/proj-wt/c [feat-c]: LOCAL ONLY: on no remote at all (or squash-merged, then deleted)',
+  '    ~/proj-wt/f [feat-f]: ahead 1 / behind 0 of the pushed branch, 2 patch(es) not in origin/main',
+  '    ~/proj-wt/g [feat-g]: ahead 1 / behind 0 of the pushed branch, merged into origin/main as rebased copies',
+  '    ~/proj-wt/h [feat-h]: ahead 0 / behind 1 of the pushed branch, 1 patch(es) not in origin/main',
+  '  branches with no worktree, not in origin/main:',
+  '    feat-d: 1 commit(s) not pushed, 2 patch(es) not in origin/main',
+  '    feat-e: not on origin, only on upstream/feat-e',
+  '    feat-k: 1 commit(s) only on origin/feat-k, 2 patch(es) not in origin/main',
+  '    feat-o: on origin/feat-b',
+  '    feat-r: 1 commit(s) not pushed, merged into origin/main as rebased copies',
+  '    feat-x: pushed, 1 patch(es) not in origin/main',
+  '    showcase/2030-01-01-old: LOCAL ONLY: on no remote at all (or squash-merged, then deleted)',
+  '  showcase branches older than 14 days:',
+  '    showcase/2030-01-01-old: 40 days old',
+  '  open PRs: not a GitHub repo (a local path)', '',
+  '== ~/proj2',
+  '  origin/main: 29e780f 01-02 08:58 r2',
+  '  worktrees:',
+  '    ~/proj2 [side]: merged into origin/main',
+  '  open PRs: not a GitHub repo (a local path)', '',
+  'GROUND TRUTH: complete', '',
+].join('\n');
+// The same script run on proj's linked worktree ~/proj-wt/a: its output differs only in the "== " line (measured).
+const GT_WT = GT.replace('== ~/proj\n', '== ~/proj-wt/a\n').replace(/\n== ~\/proj2\n[\s\S]*?\n\n/, '\n');
+
+test('parseGroundTruth: the base head, the main worktree, and each branch state, from worktree lines and no-worktree lines only', () => {
+  const [r, r2] = G.parseGroundTruth(GT);
+  assert.deepEqual([r.path, r.main], ['~/proj', '~/proj']);
+  assert.deepEqual(r.base, { branch: 'main', sha: '29e780f' });
+  assert.deepEqual(Object.keys(r.branches), ['main', 'feat-a', 'feat-b', 'feat-c', 'feat-f', 'feat-g', 'feat-h', 'feat-d', 'feat-e', 'feat-k', 'feat-o', 'feat-r', 'feat-x', 'showcase/2030-01-01-old']);
+  assert.equal(r.branches['feat-x'], 'pushed, 1 patch(es) not in origin/main');
+  assert.equal(r.branches['showcase/2030-01-01-old'], 'LOCAL ONLY: on no remote at all (or squash-merged, then deleted)');
+  assert.deepEqual([r2.path, r2.main, r2.branches], ['~/proj2', '~/proj2', { side: 'merged into origin/main' }]);
+});
+
+test('checkHandoff: a true block has none; each false header and State clause, sha, unreadable part and missing count is one', () => {
+  const ok = [
+    'Repo: proj, main @ dadaee9 (ahead 1 of origin, not pushed), feat-x @ 1234567 (pushed); proj, feat-r @ 1234567 (not pushed; merged as rebased copies), feat-m @ 0f0f3e6 (pushed and merged); proj2, main @ 29e780f1239 (pushed)',
+    'State: Merged PR 17 (feat-a) and pushed feat-b for review. feat-b is pushed, not merged; feat-g is merged, not pushed. feat-h is pushed, not yet merged; feat-k is pushed; feat-o is pushed. feat-c was never pushed; feat-d is not yet pushed.',
+    'Rulings asked of the owner: 1; made by Claude: 0.',
+    'Awaiting owner word: whether feat-c is to be pushed and merged.', 'Your task: x', '',
+  ].join('\n');
+  assert.deepEqual(G.checkHandoff(ok, GT), []);
+  const bad = [
+    'Repo: proj, feat-b @ 1234567 (pushed and merged); proj, main @ 1111111 (pushed); nope, x @ 2222222 (pushed); proj, feat-x @ 1234567 (not pushed), feat-a @ 1234567 (local only), main @ zzz (pushed)',
+    'State: feat-c is pushed. feat-d is pushed too. feat-e is pushed. feat-f is pushed. feat-a is pushed, but not merged. feat-z is merged. feat-x is unpushed.',
+    'Your task: none',
+  ].join('\n');
+  assert.deepEqual(G.checkHandoff(bad, GT), [
+    'header: cannot read "main @ zzz (pushed)"',
+    'header: feat-b claimed merged; ground truth: = pushed, 1 patch(es) not in origin/main',
+    'header: main claimed pushed; ground truth: ahead 1 / behind 0 of origin/main',
+    'header: main @ 1111111; ground truth: origin/main at 29e780f',
+    'header: repo nope is not in ground truth',
+    'header: feat-x claimed not pushed; ground truth: pushed, 1 patch(es) not in origin/main',
+    'header: feat-a claimed not pushed; ground truth: = pushed, merged into origin/main',
+    'State: feat-c claimed pushed; ground truth: LOCAL ONLY: on no remote at all (or squash-merged, then deleted)',
+    'State: feat-d claimed pushed; ground truth: 1 commit(s) not pushed, 2 patch(es) not in origin/main',
+    'State: feat-e claimed pushed; ground truth: not on origin, only on upstream/feat-e',
+    'State: feat-f claimed pushed; ground truth: ahead 1 / behind 0 of the pushed branch, 2 patch(es) not in origin/main',
+    'State: feat-a claimed not merged; ground truth: = pushed, merged into origin/main',
+    'State: feat-x claimed not pushed; ground truth: pushed, 1 patch(es) not in origin/main',
+    'State: no "Rulings asked of the owner: N; made by Claude: M" line',
+  ]);
+  assert.deepEqual(G.checkHandoff('State: x', GT).slice(0, 1), ['header: no Repo: line']);
+  assert.deepEqual(G.checkHandoff('Repo: proj, feat-q @ 1234567 (pushed)\nRulings asked of the owner: 0; made by Claude: 0', GT),
+    ['header: branch feat-q is not in ground truth']);
+});
+
+test('checkHandoff: the forms real blocks use, true and false', () => {
+  const ok = [
+    'Repo: ~/proj2, side @ 1234567 (merged). proj, feat-b (pushed; draft PR 3, not merged). main @ dadaee9 (merged PR 17 locally, not pushed),',
+    '  feat-f @ 1234567 (local only)',
+    'State: side is rebased onto main and pushed. feat-b is pushed, rebased onto main after PR 5 merged.',
+    'feat-f is neither merged nor fully pushed. feat-b waits for review before it is merged; feat-x is pushed, to be merged later.',
+    'feat-b is pushed but feat-f is not pushed; feat-x is pushed while feat-d is not. feat-c has not been pushed; feat-f was never merged; feat-d is unmerged.',
+    'Verify: feat-c is pushed.', 'Watch-items: feat-d is pushed.',
+    'Rulings asked of the owner: 0; made by Claude: 1.', 'Your task: x', '',
+  ].join('\n');
+  assert.deepEqual(G.checkHandoff(ok, GT), []);
+  // A second repo on the next line, with no separator after the first line's claims.
+  assert.deepEqual(G.checkHandoff('Repo: proj, feat-f @ 1234567 (local only)\n      ~/proj2, side @ 1234567 (merged)\nRulings asked of the owner: 0; made by Claude: 0', GT), []);
+  // main is in both repos; a block about proj2 alone means proj2's main (proj's is ahead of origin).
+  assert.deepEqual(G.checkHandoff('Repo: proj2, side @ 1234567 (merged)\nState: side and main are pushed.\nRulings asked of the owner: 0; made by Claude: 0', GT), []);
+  const bad = 'Repo: proj, feat-b @ 1234567 (pushed),\n  feat-c @ 1234567 (pushed)\nState: Pushed a fix (feat-d).\nRulings asked of the owner: 0; made by Claude: 0';
+  assert.deepEqual(G.checkHandoff(bad, GT), [
+    'header: feat-c claimed pushed; ground truth: LOCAL ONLY: on no remote at all (or squash-merged, then deleted)',
+    'State: feat-d claimed pushed; ground truth: 1 commit(s) not pushed, 2 patch(es) not in origin/main',
+  ]);
+});
+
+test('checkHandoff: ground truth run on a linked worktree\'s path is read as its repo, by the main worktree\'s name', () => {
+  assert.equal(G.parseGroundTruth(GT_WT)[0].path, '~/proj-wt/a');
+  assert.deepEqual(G.checkHandoff('Repo: proj, feat-a @ 1234567 (pushed and merged)\nRulings asked of the owner: 0; made by Claude: 0', GT_WT), []);
+});
+
+test('handoff CLI: exit 1 and a row with the count; a cold start row carries its questions', (t) => {
+  const h = tmp(t);
+  const gt = put(h, 'gt.txt', GT);
+  const r = cli(h, 'handoff', put(h, 'b.txt', 'Repo: proj, feat-c @ 1234567 (pushed)\nRulings asked of the owner: 0; made by Claude: 0'), gt);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /contradictions: 1/);
+  assert.equal(cli(h, 'handoff', put(h, 'c.txt', 'Repo: proj, feat-c @ 1234567 (local only)\nRulings asked of the owner: 0; made by Claude: 0'), gt, '--coldstart', '--questions', '3').status, 0);
+  const rows = G.readRows(h);
+  assert.deepEqual(rows.map((x) => [x.kind, x.contradictions, x.questions]), [['handoff', 1, undefined], ['coldstart', 0, 3]]);
+});
