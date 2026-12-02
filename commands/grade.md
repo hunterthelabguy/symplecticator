@@ -94,14 +94,15 @@ fixture file, or anything after `head`.
    settled (the guard's verdicts among them) and leaves out the key entries
    the run itself grew. A reproduced finding joins the key on its own,
    recorded in its `history`, in the copy under `~/.claude/grading/local/`.
-9. Record every agent's run with `node ~/.claude/scripts/costs.mjs add`
-   (`add --help` lists the keys), as the cost gate does: `--step other`
-   always, so a graded run never counts in a step's field Recall or in
-   `similar`, with `--step-note "grade <the fixture's step>"` for a run
-   and `--step-note adjudicator` for the adjudicator; `--repo` the
-   fixture's repository, `--read` the fixture's `head`, and a `--note`
-   naming the fixture and the run. Record no `--finding`: the grader's
-   row holds the run's findings.
+9. Record every agent's run with `costs.mjs add`, as the cost gate does
+   (`add --help` lists the keys). For a run:
+   `node ~/.claude/scripts/costs.mjs add --step other --step-note "grade <the fixture's step>" --repo <repo name> --model <model> --tokens <n> --read <head> --note "<id>, run <id>-<date>-<n>"`,
+   and for the adjudicator the same with `--step-note adjudicator`.
+   `--step other` always, so a graded run never counts in a step's field
+   Recall or in `similar`; `<repo name>` is the last path segment of the
+   fixture's `repo`, lower-cased and without any `.git`; `--model` and
+   `--tokens` are that agent's own; `--read` is the fixture's `head`.
+   Record no `--finding`: the grader's row holds the run's findings.
 
 ## 2. A cold start: `coldstart <block file>`
 
