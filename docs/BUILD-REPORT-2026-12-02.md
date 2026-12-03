@@ -69,7 +69,22 @@ Listed in `docs/BUILD-PROGRESS.md`. Beyond those:
 - CI on Linux and macOS for the final head: read from PR 23's checks,
   not run here.
 
+## Clearing review
+
+Not cleared at 020befb. Major: 17 of the controller's progress-commit
+subjects (`Build: Tn ...`) carry plan task labels, which the skill bars
+from the code repo's history; rewording them needs a branch rewrite and
+a force-push, which this run never does, so it is the owner's call. Two
+minors (this report's CLAUDE.md sentence; the PR body's perturbRow
+sentence) fixed after it. The review was a low-effort pass: correctness
+against the plan was spot-checked, not read in full. The PR stays
+uncleared.
+
 ## Findings for the /build skill
+
+- The controller's own progress commits used task labels in subjects;
+  the skill bars them in merge and implementer subjects, and should say
+  the same for progress commits.
 
 - Shared scratch folder: subagents wrote into the controller's
   scratchpad; one replaced the controller's verify script and voided a
@@ -80,8 +95,8 @@ Listed in `docs/BUILD-PROGRESS.md`. Beyond those:
 
 ## Proposed edits after merge
 
-- The repo's CLAUDE.md verify list is unchanged by this build; none
-  proposed.
+- This build added `node --test scripts/grade.test.mjs` to the repo's
+  CLAUDE.md verify list and its CI sentence; no further edits proposed.
 
 ## Retro line
 

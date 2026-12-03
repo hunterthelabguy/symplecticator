@@ -25,11 +25,11 @@ quoted the charter's first line, so T8 step 3 stands as written.
 
 ## Finish
 
-Simplify pass 1 clean at b21f95d; loop ends. Report: docs/BUILD-REPORT-2026-12-02.md. Next: PR body, clearing review.
+Simplify pass 1 clean at b21f95d; loop ends. Report: docs/BUILD-REPORT-2026-12-02.md. Clearing review: not cleared at 020befb (plan labels in progress-commit subjects; force-push is the owner's call). Run ended; PR uncleared.
 
 ## Agents
 
-Spawned: 23 (probe; T1 to T9 impl and review; batch impl and review; simplify pass 1). Resumed: 4 (T4 review, T5 impl, after stalls; batch impl and review, fix round).
+Spawned: 23 (probe; T1 to T9 impl and review; batch impl and review; simplify pass 1; clearing review). Resumed: 4 (T4 review, T5 impl, after stalls; batch impl and review, fix round).
 
 ## Rulings (Claude)
 
