@@ -21,11 +21,11 @@ quoted the charter's first line, so T8 step 3 stands as written.
 | T7 | done (merged 803e8c7, replayed) | e6126cf | integration verify green (costs 40, grade 39); review approved, 2 minors to batch |
 | T8 | done (merged 966b218, replayed) | d3df4c7 | verify green at 966b218; step 9 --repo defect + test gap to batch |
 | T9 | done (merged e9637f1, replayed) | 3497ad1 | review approved |
-| floor-9 batch | in review | 12a954c, 19d7355 | implementer verify green at 19d7355 (grade 50/50); 4 items left for the owner |
+| floor-9 batch | done (merged 632f6e0) | 62ebac2, f04a318 | verify green at 632f6e0 (grade 52/52); review needs fixes, one fix round with a kept generator test, re-check approved; 4 items left for the owner |
 
 ## Agents
 
-Spawned: 22 (probe; T1 to T9 impl and review; batch impl and review). Resumed: 2 (T4 review, T5 impl, after stalls).
+Spawned: 22 (probe; T1 to T9 impl and review; batch impl and review). Resumed: 4 (T4 review, T5 impl, after stalls; batch impl and review, fix round).
 
 ## Rulings (Claude)
 
