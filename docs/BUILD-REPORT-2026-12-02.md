@@ -1,7 +1,8 @@
 # Build report: grading plan, overnight, 2026-12-02
 
 Plan `docs/grading-plan.md`, integration branch `build/grading` cut from
-`plan/grading` at e7fcbdc, draft PR 23 against `plan/grading`. Options
+`plan/grading` at e7fcbdc, draft PR 23, first against `plan/grading`,
+retargeted to `main`. Options
 taken at preflight: pipelining, the floor-9 batch, and plan test gaps to
 the batch. Nothing was parked. Nothing was merged to a base branch and
 nothing was force-pushed.
