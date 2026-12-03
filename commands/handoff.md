@@ -23,6 +23,29 @@ from the addendum. If any is missing, ask; do not guess.
 Run the /reflect routing on this session and apply the findings now (end of session,
 so no confirmation round). Skip if nothing was learned, and say so.
 
+Then mint a grading fixture for each escape record this session added to
+`~/.claude/COSTS.jsonl` (`costs.mjs add --kind escape`), so the grader learns
+from every escape without a ruling. The record's `run` names the run record
+that passed the defect, which gives the `step`, the `repo` tag and `read`
+(the commit or range the step read). An escape whose `run` is not a record's
+id, or whose step the grader does not score (only `clearing-review`,
+`reading-critique` and `executing-critique` are scored), mints nothing; say
+so in State. Otherwise write a draft `fixture.json` to a scratch folder:
+`id` (`esc-<date>-<short name>`), `step` (the run's), `source` (the escape
+record's `note`, verbatim), `repo` (the local clone's path), `head` (the
+run's `read`, or the end of its range), `base` (the start of that range,
+or what the step read against), `held_out` (any example this session wrote
+from the same escape, as `<examples file path>#<ID>`), and one `key` entry:
+`id`, `class`, `match` (a regex that matches the defect as a reviewer would
+name it, and the note's own words), `locator` (`{"file": <path>, "lines":
+[a, b]}` at `head`; `[0, 0]` for the whole file), `fix_commit` where there
+is one, and `probe` (`{"kind": "test", "file": <the fix's test file>,
+"command": <its run command>}`) where the fix added a test. Then run
+`node ~/.claude/scripts/grade.mjs mint <draft> --clone <repo>`: it self-checks
+the fixture and writes it to `~/.claude/grading/local/`, `ready`, or `draft`
+naming what failed (a draft stays out of the table). Name each minted fixture
+and its status in the block's State.
+
 ## 2. Verify
 
 Run the repo's verify command, including any platform-specific steps its `CLAUDE.md`
@@ -161,6 +184,13 @@ the owner made this session: questions put to the owner that the owner answered;
 counts `Ruling (Claude)` entries logged. For a
 session that spans several repos, the header lists each repo and its commit, the
 Ground truth line names every repo path (as `~/...`), and the paragraphs stay singular.
+
+Before emitting, check the block against the ground truth you just ran:
+save the block and that output to scratch files and run
+`node ~/.claude/scripts/grade.mjs handoff <block file> <ground truth file>`.
+Each `contradiction:` line is a claim the facts do not back: fix it in the
+block. Run the check once; its row in `~/.claude/grades.jsonl` records what
+the first draft got wrong, which is the grade.
 
 ## 5. Human handoff (opt-in: only when the hint says "human")
 

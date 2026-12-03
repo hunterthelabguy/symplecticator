@@ -11,8 +11,8 @@ Arguments: $ARGUMENTS
 
 You are installing a shared Claude Code config for a new adopter: anyone
 who uses Claude Code for coding (the primer's examples come from
-computational physics). This repo is the source: `PRIMER.md`,
-`skills/`, `commands/`, `scripts/` and `templates/`. The install target is
+computational physics). This repo is the source: `PRIMER.md`, `skills/`,
+`commands/`, `scripts/`, `grading/` and `templates/`. The install target is
 `~/.claude` (`%USERPROFILE%\.claude` on Windows).
 
 The adopter may be new to coding agents, or wary of sharing personal
@@ -76,10 +76,12 @@ Skip the reading and the interview.
    `~/.claude/setup-backups/baseline/`).
 2. Find upstream changes and local edits:
    - With git: upstream changes are `git diff <sha> HEAD -- skills commands
-     scripts templates`; local edits are what is installed against the
-     installed-from version (`git show <sha>:<path>`).
-   - Without git: upstream changes are the baseline against the current
-     source; local edits are what is installed against the baseline.
+     scripts grading templates`; local edits are what is installed against
+     the installed-from version (`git show <sha>:<path>`).
+   - Without git: upstream changes are the baseline (`skills/`,
+     `commands/`, `scripts/`, `grading/` and `templates/`) against the
+     current source; local edits are what is installed against the
+     baseline.
 3. Sort every path into one group:
    - **add:** new upstream and absent locally (present locally: conflict);
    - **replace:** changed upstream, not edited locally; per file, back up the
@@ -96,11 +98,12 @@ Skip the reading and the interview.
    `*-examples.md` files never enter replace or remove: the adopter's
    `/reflect` curates them, so report upstream changes only (a new one is an
    add). Paths under "Kept local" are skipped. `skills/build`,
-   `skills/perturb`, `commands/handoff.md`, `commands/reflect.md` and
-   `scripts/` move together: `/build`'s Stop hook, `/perturb`'s guard,
-   `/handoff` and `/reflect` run those scripts, so never install any of
-   them at a version whose scripts are missing or kept at an older
-   version. Changes in `templates/` are
+   `skills/perturb`, `commands/handoff.md`, `commands/reflect.md`,
+   `commands/grade.md`, `grading/` and `scripts/` move together:
+   `/build`'s Stop hook, `/perturb`'s guard, `/handoff`, `/reflect` and
+   `/grade` run those scripts, so never install any of them at a version
+   whose scripts are missing or kept at an older version. Changes in
+   `templates/` are
    reported, never applied: the charter and addendum belong to the adopter
    now. Three exceptions are offered, each with a yes: a new settings hook,
    merged as in step 8.5; an empty `~/.claude/COSTS.jsonl` where the cost
@@ -122,9 +125,9 @@ Skip the reading and the interview.
    `setup-source.md`. With git, record the new commit. Without git, refresh
    the baseline: move `setup-backups/baseline/` into this run's backup
    folder, then copy the current source's `skills/`, `commands/`,
-   `scripts/` and `templates/` in its place. Otherwise the next update
-   misreads accepted changes as conflicts. Run the step 10 checks that
-   apply, and stop.
+   `scripts/`, `grading/` and `templates/` in its place. Otherwise the
+   next update misreads accepted changes as conflicts. Run the step 10
+   checks that apply, and stop.
 
 ## 1. Orientation
 
@@ -433,15 +436,15 @@ Build everything in the scratch location first (see the rules):
    `home path<TAB>(C:\\Users\\|/Users/|/home/)jdoe`, which matches
    `C:\Users\jdoe`, its forward-slash form and `/home/jdoe` in any case.
 7. **Copy plan:** all of `skills/*` into `~/.claude/skills/`, `commands/*`
-   into `~/.claude/commands/` and `scripts/*` into `~/.claude/scripts/`,
-   minus the kept collisions.
+   into `~/.claude/commands/`, `scripts/*` into `~/.claude/scripts/` and
+   `grading/*` into `~/.claude/grading/`, minus the kept collisions.
 8. **Source record:** `~/.claude/setup-source.md` with the date, this
    source's commit (or "no git"), and every installed path
    (`scan-patterns.local` among them, if written). Without git,
-   also copy this source's `skills/`, `commands/`, `scripts/` and
-   `templates/` to `~/.claude/setup-backups/baseline/` for `update` to compare against; it
-   is raw source, so it holds template markers, and it is not the adopter's
-   backup.
+   also copy this source's `skills/`, `commands/`, `scripts/`, `grading/`
+   and `templates/` to `~/.claude/setup-backups/baseline/` for `update`
+   to compare against; it is raw source, so it holds template markers,
+   and it is not the adopter's backup.
 
 ## 9. Show, then write
 
@@ -524,6 +527,22 @@ is the pass, so say so to the adopter.
   any failure as it is: until it is fixed, `/perturb` is not to be used
   on this machine. Without Node, `/perturb` refuses every tool call; say
   so.
+- **The grader works on this machine:** with Node,
+  `node --test ~/.claude/scripts/grade.test.mjs` must pass every test. Its
+  probe tests run generated commands in real bash through
+  `guard-oracle.mjs`, and its minting tests run git, so on Windows run it
+  from Git Bash, in the background with the guard suites. Report any
+  failure as it is. Without Node the grader is unavailable; say so.
+- **Fixtures from history**, in full setup only (`update` skips it):
+  offer once, with Node, to mint grading fixtures from one repository the
+  adopter names, a local clone with merged pull requests and tests:
+  `node ~/.claude/scripts/grade.mjs mint --from-history <repo> [--base <branch>]`.
+  Say that it takes minutes (it runs each fix's test at two commits) and
+  writes fixtures to `~/.claude/grading/local/`: a draft names what its
+  self-check failed, and a ready one is held until the adopter has read
+  its key, since a passing test is the history's reading, not a ruling
+  (`/grade` shows it and approves it on their word). Run it only on a yes,
+  in the background.
 
 A running session does not reload skills. Ask the adopter to open a new
 session and check that the skills appear.
@@ -540,7 +559,9 @@ Tell the adopter, briefly:
 - **Each project needs a short contract** in its CLAUDE.md before `/handoff`
   and `/build` can run there; the README's "Per-repo contract" lists what it
   names.
-- **The review cadence** in the charter: each term, drop what nobody uses.
+- **The review cadence** in the charter: each term, drop what nobody uses;
+  `/grade term` prints the grader's table for it, beside the cost log's,
+  and `/grade <fixture>` scores a step on a fixture with a known key.
 - **Updating:** pull this repo, open it, and run `/setup-config update`. To
   change a habit or mode, edit the charter or addendum directly, or run full
   setup again (an existing ledger is appended to, never rewritten).

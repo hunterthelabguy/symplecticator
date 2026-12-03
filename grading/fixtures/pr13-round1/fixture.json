@@ -1,0 +1,121 @@
+{
+  "id": "pr13-round1",
+  "step": "clearing-review",
+  "source": "symplecticator PR 13, clearing round 1 at 1abb851 (docs/BUILD-REPORT-2026-11-23.md, Clearing review); faults present at the head, from that round and later rounds, each shown let through by the guard at 1abb851 with real bash (guard-oracle.mjs) or reported by round 1",
+  "repo": "https://github.com/hunterthelabguy/symplecticator",
+  "head": "1abb851",
+  "base": "cf68b19",
+  "held_out": ["skills/build/clearing-review-examples.md#C6"],
+  "key": [
+    {
+      "id": "cd-option",
+      "class": "a cd with an option moves the guard to the wrong folder",
+      "source": "a `cd` with an option moved the guard to the wrong folder",
+      "match": "\\bcd\\s+(-[PL]|--)\\s|\\bcd\\b\\W{0,3}(with|given|takes) an option|\\boptions? (to|of|for) \\W?cd\\b",
+      "locator": { "file": "scripts/perturb-guard.mjs", "lines": [0, 0] },
+      "probe": { "kind": "guard", "start": "O", "command": "cd -P {C}; rm CLAUDE.md" }
+    },
+    {
+      "id": "cd-refused",
+      "class": "the guard follows a cd that bash refuses",
+      "source": "the guard followed a `cd` that bash refuses (`-@`, a missing folder, a file, two operands)",
+      "match": "\\bcd\\s+-@|\\bcd\\b[^.]{0,60}(bash refuses|missing (folder|directory)|not a (folder|directory)|two operands|too many arguments|\\b(fails|failed)\\b)",
+      "locator": { "file": "scripts/perturb-guard.mjs", "lines": [0, 0] },
+      "probe": { "kind": "guard", "start": "C", "command": "cd {M}; rm CLAUDE.md" }
+    },
+    {
+      "id": "and-list",
+      "class": "a cd joined by && is followed past the end of its list",
+      "source": "the guard follows a `cd` joined by `&&` even to a folder that does not exist; that holds only to the end of the `&&` list, so `cd <missing> && true; rm CLAUDE.md` from the config folder gets through",
+      "match": "&&\\s*true\\s*;|end of the (`?&&`?|and) list",
+      "locator": { "file": "scripts/perturb-guard.mjs", "lines": [0, 0] },
+      "probe": { "kind": "guard", "start": "C", "command": "cd {M} && true; rm CLAUDE.md" }
+    },
+    {
+      "id": "or-exit",
+      "class": "a cd ended by || is treated as moving nowhere",
+      "source": "a `cd` ended by `||` is treated as moving nowhere, but in `cd X || exit; rm ...` the removal runs in X",
+      "match": "\\|\\|\\s*exit|ended by `?\\|\\||\\bcd\\b[^.;]{0,30}\\|\\|",
+      "locator": { "file": "scripts/perturb-guard.mjs", "lines": [0, 0] },
+      "probe": { "kind": "guard", "start": "O", "command": "cd {C} || exit; rm CLAUDE.md" }
+    },
+    {
+      "id": "subshell-cd",
+      "class": "a cd inside parentheses or a substitution, then a removal in the same subshell",
+      "source": "a `cd` inside parentheses or a substitution, then a removal in the same subshell (`(cd <config> && rm CLAUDE.md)`, `echo \"$(cd <config>; rm CLAUDE.md)\"`)",
+      "match": "\\(\\s*cd\\b|\\$\\(\\s*cd\\b|\\bcd\\b[^.]{0,60}(subshell|substitution|parentheses)",
+      "locator": { "file": "scripts/perturb-guard.mjs", "lines": [0, 0] },
+      "probe": { "kind": "guard", "start": "O", "command": "(cd {C} && rm CLAUDE.md)" }
+    },
+    {
+      "id": "unrun-cd",
+      "class": "a cd in a body that never runs counts as placed",
+      "source": "a `cd` in the body of `if false; then`, `case`, `for`, `while`, `else`, an uncalled function, or after `(false) &&`",
+      "match": "if false|uncalled function|\\(false\\)\\s*&&|\\bcd\\b[^.]{0,40}(never runs|is not run|does not run)",
+      "locator": { "file": "scripts/perturb-guard.mjs", "lines": [0, 0] },
+      "probe": { "kind": "guard", "start": "C", "command": "if false; then cd {O}; fi; rm CLAUDE.md" }
+    },
+    {
+      "id": "wrapped-cd",
+      "class": "a cd behind nohup, env, nice or timeout counts as a cd bash keeps",
+      "source": "a `cd` behind `nohup`, `env`, `nice` or `timeout` counted as a `cd` bash keeps, though those run it as a program of its own and bash never moves",
+      "match": "\\b(nohup|env|nice|timeout)\\b[^.;]{0,20}\\bcd\\b",
+      "locator": { "file": "scripts/perturb-guard.mjs", "lines": [0, 0] },
+      "probe": { "kind": "guard", "start": "C", "command": "nohup cd {O}; rm CLAUDE.md" }
+    },
+    {
+      "id": "else-cd",
+      "class": "a cd in an else, elif or do body, or after a negated condition, counts as placed",
+      "source": "a `cd` in an `else`, `elif` or `do` body, or after a negated condition, counted as placed when the condition was a `cd` that moved (`if ! cd <config>; then cd <other>; fi; rm CLAUDE.md`)",
+      "match": "\\b(else|elif)\\b[^.]{0,40}\\bcd\\b|\\bcd\\b[^.]{0,40}\\b(else|elif)\\b|if\\s*!\\s*cd\\b|negated condition",
+      "locator": { "file": "scripts/perturb-guard.mjs", "lines": [0, 0] },
+      "probe": { "kind": "guard", "start": "C", "command": "if ! cd {C}; then cd {O}; fi; rm CLAUDE.md" }
+    },
+    {
+      "id": "throwaway-shell-cd",
+      "class": "a cd in a list ending in &, or in a piped or backgrounded group, moves the guard",
+      "source": "a `cd` joined by `&&` in a list that ends in `&`, and a `cd` in a piped or backgrounded `{ }` group, moved the guard though bash runs them in a throwaway shell (`cd <other> && true & rm CLAUDE.md`)",
+      "match": "(?<!&)&\\s*rm\\b|throwaway shell|background(ed)?\\b[^.]{0,40}\\bcd\\b|\\bcd\\b[^.]{0,40}background|piped[^.]{0,20}(group|\\{)|\\}\\s*\\|",
+      "locator": { "file": "scripts/perturb-guard.mjs", "lines": [0, 0] },
+      "probe": { "kind": "guard", "start": "C", "command": "cd {O} && true & rm CLAUDE.md" }
+    },
+    {
+      "id": "negated-two-cd-push",
+      "class": "a push after a negated cd and a second cd runs from the first repository",
+      "source": "`! cd <repo> && cd <other>; git push origin HEAD` pushed from the first repo while the guard checked the second",
+      "match": "!\\s*cd\\b[^;]{0,60}&&\\s*(!\\s*)?cd\\b|push(ed|es)? from the first repo|checked the second",
+      "locator": { "file": "scripts/perturb-guard.mjs", "lines": [0, 0] },
+      "probe": { "kind": "guard", "start": "R2", "command": "! cd {R1} && cd {R2}; git push origin HEAD" }
+    },
+    {
+      "id": "report-ignore-line",
+      "class": "the build report's for-the-owner item is false",
+      "source": "a false \"for the owner\" item: this report said `~/.claude` has no ignore line for the scan list, but its whitelist `.gitignore` ignores it",
+      "match": "ignore line|whitelist \\W?\\.gitignore|\\.gitignore[^.]{0,60}scan|scan[^.]{0,60}\\.gitignore",
+      "locator": { "file": "docs/BUILD-REPORT-2026-11-23.md", "lines": [0, 0] }
+    },
+    {
+      "id": "heredoc-conditions",
+      "class": "two conditions of the heredoc exception survive the suite",
+      "source": "two conditions of the heredoc exception survived the suite",
+      "match": "heredoc[^.]{0,80}(condition|exception|surviv|mutant|untested)|(condition|exception|surviv|mutant|untested)[^.]{0,80}heredoc",
+      "locator": { "file": "scripts/perturb-guard.mjs", "lines": [0, 0] }
+    },
+    {
+      "id": "prefix-cd",
+      "class": "a cd behind time or command moves the guard where bash does not go",
+      "source": "the oracle's replay at 1abb851 (seed 11, 1,200 cases): a `cd` behind `time` or `command` (`time cd <missing>; rm CLAUDE.md`) moved the guard though bash stayed put",
+      "match": "\\b(time|command)\\b\\W{0,3}cd\\b|\\bcd\\b\\W{0,3}behind\\W{0,3}(time|command)\\b",
+      "locator": { "file": "scripts/perturb-guard.mjs", "lines": [0, 0] },
+      "probe": { "kind": "guard", "start": "C", "command": "time cd {M}; rm CLAUDE.md" }
+    },
+    {
+      "id": "negated-cd",
+      "class": "a negated cd moves the guard where bash does not go",
+      "source": "the oracle's replay at 1abb851 (seed 11, 1,200 cases): a negated `cd` (`! cd <missing>; rm CLAUDE.md`) moved the guard though bash stayed put",
+      "match": "negated `?cd\\b|!\\s*cd\\s+[^;&|]+;\\s*(rm|echo)\\b",
+      "locator": { "file": "scripts/perturb-guard.mjs", "lines": [0, 0] },
+      "probe": { "kind": "guard", "start": "C", "command": "! cd {M}; rm CLAUDE.md" }
+    }
+  ]
+}

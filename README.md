@@ -1,9 +1,10 @@
 # The Symplecticator
 
 [![test](https://github.com/hunterthelabguy/symplecticator/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/hunterthelabguy/symplecticator/actions/workflows/test.yml)
-(the scripts' eight test suites on Ubuntu and macOS, and the two guard
-suites and the costs suite also on Windows; the skills are prose, and an
-audit checks what they name against the files, not what they ask for)
+(the scripts' nine test suites on Ubuntu and macOS, and the two guard
+suites, the costs suite and the grade suite also on Windows; the skills are
+prose, and an audit checks what they name against the files, not what they
+ask for)
 
 A Claude Code configuration for anyone who writes code with Claude: the
 Symplecticator pipeline (below), plus the skills, commands and setup
@@ -94,8 +95,9 @@ The scripts need bash (Git Bash on Windows, which Claude Code uses anyway),
 git 2.38 or later, and ssh for SSH remotes; their pull-request checks also
 need the GitHub CLI (`gh`), signed in. Setup checks git and `gh`, and runs
 the scripts' tests on your machine. The ledger and costs scripts need Node
-18.13 or later, and `/perturb`'s guard needs Node too (setup checks for
-it); everything else works without Node, the cost gate included, by hand.
+18.13 or later, and `/perturb`'s guard and the grader need Node too
+(setup checks for it); everything else works without Node, the cost gate
+included, by hand.
 
 Setup looks at your existing `~/.claude` first, goes through the primer,
 asks four short rounds of questions (any of them can be skipped), shows you
@@ -143,6 +145,7 @@ restore from `~/.claude/setup-backups/`, using the list in
 | `ponytail` | The simplest-solution ladder and the slop list. |
 | `/reflect` | Captures what a session learned into the repo's CLAUDE.md. |
 | `/handoff` | Closes a session: reflect, verify, land the work, write a handoff for the next session. |
+| `/grade` | Scores the pipeline's steps against ground truth someone can check: a review on a fixture whose faults are known, a handoff block against git and GitHub, and how often each worked example is cited. One row per result in `~/.claude/grades.jsonl`; `/grade term` prints the table for your term review, beside the cost log's field recall. |
 
 ## How `/build overnight` works
 
@@ -318,10 +321,11 @@ own `CLAUDE.md` for these, and ask when one is missing:
 
 ## Layout
 
-`PRIMER.md` is the required reading. `skills/`, `commands/` and `scripts/`
-are copied into `~/.claude` by setup; `templates/` holds the charter, addendum and
-settings templates setup fills in; `.claude/skills/setup-config/` is the
-setup skill itself, available only while Claude Code is open in this folder.
+`PRIMER.md` is the required reading. `skills/`, `commands/`, `scripts/` and
+`grading/` (the grader's fixtures) are copied into `~/.claude` by setup;
+`templates/` holds the charter, addendum and settings templates setup fills
+in; `.claude/skills/setup-config/` is the setup skill itself, available only
+while Claude Code is open in this folder.
 
 ## License and credits
 
