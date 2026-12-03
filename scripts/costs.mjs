@@ -445,7 +445,7 @@ export function table(file, { since, until } = {}) {
     for (const r of mine) for (const [g, n] of Object.entries(r.findings ?? {})) grades.set(g, (grades.get(g) ?? 0) + n);
     const findings = [...grades].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([g, n]) => (n === 0 ? `${g} 0` : `${g} ${num(n)} (${num(Math.round(tokens / n))} each)`)).join(', ') || '-';
-    const found = [...grades].filter(([g]) => !/^nit$/.test(g)).reduce((sum, [, n]) => sum + n, 0);
+    const found = [...grades].filter(([g]) => g !== 'nit').reduce((sum, [, n]) => sum + n, 0);
     const recall = mine.some((r) => r.findings) && found + escaped ? (found / (found + escaped)).toFixed(2) : '-';
     rows.push(`| ${step} | ${mine.length} | ${fresh.length} | ${s ? num(s.min) : '-'} | ${s ? num(s.median) : '-'} | ${s ? num(s.max) : '-'} | ${num(tokens)} | ${findings} | ${escaped} | ${recall} |`);
   }

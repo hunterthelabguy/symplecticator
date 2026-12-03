@@ -325,7 +325,6 @@ export async function probeGuard(texts, guard, oraclePath) {
 // oracle's folders) must still do harm the guard at the fixture's head lets through, read from a local clone.
 export async function checkGuardProbes(fixture, repoDir, oraclePath) {
   const probes = fixture.key.filter((e) => e.probe?.kind === 'guard');
-  if (!probes.length) return [];
   const ran = await oracleRun(oraclePath, guardAt(repoDir, fixture.head), (s) => probes.map((e) => ({
     id: e.id, family: /\bgit push\b/.test(e.probe.command) ? 'push' : 'rm', start: s[e.probe.start],
     command: e.probe.command.replace(/\{(C|O|M|F|R1|R2)\}/g, (m, k) => `"${s[k]}"`),
@@ -381,14 +380,15 @@ function claims(words) {
   else if (/\bmerged\b/.test(w)) c.merged = true;
   return c;
 }
-// A header's parts: split at commas, semicolons and sentence ends outside parentheses.
+// A header's parts: split at commas, semicolons and sentence ends (".", "!" or "?" before a space or the end) outside
+// parentheses.
 function headerParts(text) {
   const parts = [''];
   let depth = 0;
   [...text].forEach((ch, i) => {
     if (ch === '(') depth++;
     if (ch === ')') depth = Math.max(0, depth - 1);
-    if (depth === 0 && (ch === ',' || ch === ';' || (ch === '.' && /\s/.test(text[i + 1] ?? ' ')))) parts.push('');
+    if (depth === 0 && (ch === ',' || ch === ';' || (/[.!?]/.test(ch) && /\s/.test(text[i + 1] ?? ' ')))) parts.push('');
     else parts[parts.length - 1] += ch;
   });
   return parts.map((p) => p.trim()).filter(Boolean);
@@ -401,7 +401,9 @@ function headerParts(text) {
 // in its name. A sha is checked only against a default branch claimed pushed (level with origin). ground-truth.sh
 // leaves out a landed branch with no worktree, so a merged claim about a branch it omits stands. A State clause is
 // a stretch of a sentence between commas, semicolons, "and", "but" and "while"; one that names no branch speaks of
-// the branches the sentence named last. A branch named after "onto", "into", "from", "against" or "of" is where
+// the branches the sentence named last. State is read one item a line where a line starts with a list marker or a
+// branch's name, or follows a blank line (any other line wraps the one before), and each item splits into sentences
+// at ".", ";", "!" or "?" before a space. A branch named after "onto", "into", "from", "against" or "of" is where
 // another branch went, not what the clause is about; a branch name several repos share means the header's repos'
 // copies. State ends at the next label (Your task, Awaiting owner word, Verify, Watch-items).
 export function checkHandoff(block, groundTruth) {
@@ -422,10 +424,12 @@ export function checkHandoff(block, groundTruth) {
     }
   };
   const headers = [];
+  let repoLines = 0;
   const lines = block.split(/\r?\n/);
   lines.forEach((line, i) => {
     const m = /^\s*Repo:\s*(.*)$/.exec(line);
     if (!m) return;
+    repoLines++;
     let text = m[1];
     for (let j = i + 1; j < lines.length && lines[j].trim() && !/^\s*[A-Z][A-Za-z ]*:/.test(lines[j]); j++) text += `${/[,;.]$/.test(text.trim()) ? ' ' : '; '}${lines[j].trim()}`;
     let name = null;
@@ -436,7 +440,7 @@ export function checkHandoff(block, groundTruth) {
       headers.push({ name, branch: h[1], sha: h[2] ?? null, words: h[3] ?? '' });
     }
   });
-  if (!headers.length) out.push('header: no Repo: line');
+  if (!repoLines) out.push('header: no Repo: line');
   const named = [];
   for (const h of headers) {
     const repo = repoOf(h.name);
@@ -449,10 +453,21 @@ export function checkHandoff(block, groundTruth) {
     const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     // A repo's default branch is known even with no line of its own (no worktree has it checked out).
     const all = repos.flatMap((repo) => [...new Set([...Object.keys(repo.branches), ...(repo.base ? [repo.base.branch] : [])])].map((branch) => ({
-      repo, branch, re: new RegExp(`(^|[\\s\`(])(?<!\\b(?:onto|into|from|against|of)[\\s\`(]+)${esc(branch)}([\\s\`),.;]|$)`),
+      repo, branch, re: new RegExp(`(^|[\\s\`(])(?<!\\b(?:onto|into|from|against|of)[\\s\`(]+)${esc(branch)}([\\s\`).!?]|$)`),
     })));
     const known = all.filter((k) => !named.length || named.includes(k.repo) || !all.some((o) => o.branch === k.branch && named.includes(o.repo)));
-    for (const sentence of state[1].replace(/\s+/g, ' ').split(/(?<=[.;])\s+/)) {
+    const items = [];
+    let fresh = true;
+    for (const raw of state[1].split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line) { fresh = true; continue; }
+      const marker = /^(?:[-*+]|\d+[.)])\s+/.exec(line);
+      const first = /^[`(]*([^\s`(),.;:!?]+)/.exec(line)?.[1];
+      if (fresh || marker || known.some((k) => k.branch === first)) items.push(line);
+      else items[items.length - 1] += ` ${line}`;
+      fresh = false;
+    }
+    for (const sentence of items.flatMap((x) => x.replace(/\s+/g, ' ').split(/(?<=[.;!?])\s+/))) {
       let last = [];
       for (const clause of sentence.split(/[,;]| and | but | while /)) {
         const here = known.filter((k) => k.re.test(clause));
@@ -692,11 +707,13 @@ export function reasks(ledger, since = '0000-00-00') {
 // ---- perturb
 
 // A mined showcase branch: the rows of its report's section 5 table against the pull requests whose body names
-// the branch (gh's JSON: number, state, body).
+// the branch (gh's JSON: number, state, body). A body names the branch where no branch-name character follows it
+// (a full stop only when one follows that: no branch name ends in one), so showcase/s2 is not showcase/s.
 export function perturbRow(report, prs, branch) {
   const sec = /^## 5\.[^\n]*\n([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(report)?.[1] ?? '';
   const rows = sec.split('\n').filter((l) => /^\|/.test(l) && !/^\|\s*-/.test(l)).slice(1);
-  const mine = prs.filter((p) => (p.body ?? '').includes(branch));
+  const names = new RegExp(`${branch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_/-]|\\.[A-Za-z0-9_/-])`);
+  const mine = prs.filter((p) => names.test(p.body ?? ''));
   const merged = mine.filter((p) => p.state === 'MERGED').length;
   const closed = mine.filter((p) => p.state === 'CLOSED').length;
   return { branch, pieces: rows.length, merged, closed, open: mine.length - merged - closed, unmined: Math.max(0, rows.length - mine.length) };

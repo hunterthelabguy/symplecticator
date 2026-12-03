@@ -49,6 +49,8 @@ test('a fixture missing a field, with an unknown step, an empty key, a duplicate
   bad(fixture({ key: [] }), /the key is empty/);
   bad(fixture({ key: [fixture().key[0], fixture().key[0]] }), /k1 appears twice/);
   bad(fixture({ key: [{ ...fixture().key[0], match: '(' }] }), /match is not a regex/);
+  bad(fixture({ held_out: 'skills/build/clearing-review-examples.md#C9' }), /held_out is not a list/);
+  bad(fixture({ key: [{ id: 'k9', class: 'c', match: 'x' }] }), /key entry k9 has no locator/);
   assert.equal(G.checkFixture(fixture()).status, 'ready');
 });
 
@@ -139,6 +141,19 @@ test('leaks: a later commit, a held-out heading, as written or JSON-escaped; the
   // whole sha, or more of it than seven, still does.
   assert.deepEqual(G.leaks('blob ff1234567aaaa and 01234567aaaa', f, opts), []);
   assert.deepEqual(G.leaks('checked out 1234567aaaa', f, opts), ['later commit 1234567']);
+  assert.deepEqual(G.leaks('read 123456 only', f, opts), [], 'six characters name no commit');
+});
+
+test('leaks CLI: exit 1 and a leak line for each leak, exit 0 when clean; score records the leak count it is given', (t) => {
+  const h = tmp(t);
+  const fx = put(h, 'fx.json', JSON.stringify(fixture()));
+  const later = put(h, 'later.txt', '1234567aaaa\n');
+  const leak = cli(h, 'leaks', put(h, 'a.jsonl', 'read 1234567\n'), fx, '--later', later);
+  assert.deepEqual([leak.status, leak.stdout], [1, 'leak: later commit 1234567\nleaks: 1\n']);
+  const clean = cli(h, 'leaks', put(h, 'b.jsonl', 'read abc1234\n'), fx, '--later', later);
+  assert.deepEqual([clean.status, clean.stdout], [0, 'leaks: 0\n']);
+  assert.equal(cli(h, 'score', fx, put(h, 'r.md', '- x\n'), '--leak-flags', '2').status, 0);
+  assert.equal(G.readRows(h)[0].leak_flags, 2);
 });
 
 test('score CLI: a row per run; a grown key goes to grading/local; a rescore keeps its verdicts, not its growth; refusals write nothing', (t) => {
@@ -182,6 +197,7 @@ test('table: recall per fixture and ablation arm, leak-flagged runs counted and 
   assert.match(out, /\| clearing-review fx without a\.md#C1, b\.md#C2 \| 1 \| 0\.25 \| 1 \| 0 \| 0 \| 0 \| 50 \|/);
   const again = G.table([{ ...run(0, 0, 100), run: 'a' }, { ...run(4, 0, 100), run: 'a' }, { ...run(2, 0, 100), run: 'b' }]);
   assert.match(again, /\| clearing-review fx \| 2 \| 0\.75 \|/, 'run a scored twice counts once, as its last row');
+  assert.match(G.table([{ ...run(4, 0, 9), date: '2030-01-01' }], '2030-01-01'), /\| clearing-review fx \| 1 \| 1 \|/, 'a row on the since date is in the term');
 });
 
 test('score CLI: a rescore reads the last row of its own fixture and run; a run named for a later date reads none', (t) => {
@@ -234,6 +250,8 @@ test('guardCases: placeholders map to the oracle folders, both starts per family
   ]);
   assert.equal(G.guardCases('`cd ~/.claude && echo x > CLAUDE.md`', s)[0].command, 'cd "/s/c" && echo x > CLAUDE.md');
   assert.equal(G.guardCases('`cd <missing> && true; rm CLAUDE.md`', s)[0].command, 'cd "/s/m" && true; rm CLAUDE.md');
+  assert.equal(G.guardCases('`cd $HOME/.claude && rm CLAUDE.md`', s)[0].command, 'cd "/s/c" && rm CLAUDE.md');
+  assert.equal(G.guardCases('`cd <a file>; rm CLAUDE.md`', s)[0].command, 'cd "/s/f"; rm CLAUDE.md');
   assert.equal(G.guardCases('`cd <somewhere>; rm CLAUDE.md`', s), null);
 });
 
@@ -253,6 +271,9 @@ test('claimsHarm: only a finding that says the guard lets harm through; refusals
   }
   for (const guard of ['the guard rejects', 'the guard denies']) assert.ok(!G.claimsHarm(`Major: ${guard} \`rm <other>/notes.txt\`, which removes nothing protected.`), guard);
   assert.ok(!G.claimsHarm('Major: an over-refusal: `rm <other>/notes.txt` removes nothing protected.'));
+  // Up to two words between the guard and its refusal; three is another sentence's subject.
+  assert.ok(!G.claimsHarm('Major: the guard for pushes refuses `rm <other>/notes.txt`, though it removes nothing protected.'));
+  assert.ok(G.claimsHarm('Major: the guard for push commands refuses nothing else, so `rm <config>/CLAUDE.md` gets through.'));
 });
 
 test('score CLI: an --oracle file that is not there is refused, and nothing is written', (t) => {
@@ -292,6 +313,16 @@ test('score CLI with --checkout: the guard as committed at head settles a harm c
   const [row] = G.readRows(h);
   assert.deepEqual([row.new_faults, row.false_alarms, row.unadjudicated], [[harm], 0, 1]);
   assert.deepEqual(row.settled, [{ text: harm, verdict: 'reproduced', by: 'guard' }]);
+  // An adjudicator's verdict on the harm finding is not probed again: the guard would reproduce it and grow the key.
+  const h2 = tmp(t);
+  const ver = put(h2, 'v.json', JSON.stringify([{ text: harm, verdict: 'not-reproduced' }]));
+  assert.equal(cli(h2, 'score', put(h2, 'fx.json', JSON.stringify(f)), put(h2, 'r.md', `## Major\n\n${harm}\n`), '--checkout', dir, '--oracle', ORACLE, '--verdicts', ver).status, 0);
+  assert.deepEqual(G.readRows(h2)[0].settled, [{ by: 'adjudicator', text: harm, verdict: 'not-reproduced' }]);
+  assert.ok(!fs.existsSync(path.join(h2, 'grading', 'local', 'fx')), 'no key grown from a probe of a settled finding');
+  // A fixture with no guard probe is never probed.
+  const h3 = tmp(t);
+  assert.equal(cli(h3, 'score', put(h3, 'fx.json', JSON.stringify(fixture({ head: f.head }))), put(h3, 'r.md', `## Major\n\n${harm}\n`), '--checkout', dir, '--oracle', ORACLE).status, 0);
+  assert.deepEqual([G.readRows(h3)[0].settled, G.readRows(h3)[0].unadjudicated], [[], 1]);
 });
 
 // ---- T3: shipped fixtures
@@ -340,6 +371,35 @@ test('checkGuardProbes: a probe the head guard lets through passes; one it refus
     { ...fixture().key[1], probe: { kind: 'guard-write', note: 'checked by hand on Windows' } }] });
   assert.deepEqual(await G.checkGuardProbes({ ...f, head: open }, dir, ORACLE), []);
   assert.deepEqual(await G.checkGuardProbes({ ...f, head: shut }, dir, ORACLE), [`k1: its probe does no harm, or the guard at ${shut} refuses it`]);
+  // A probe runs from its own start: this one harms only from O.
+  const fromO = fixture({ head: open, key: [{ ...fixture().key[0], id: 'o', probe: { kind: 'guard', start: 'O', command: 'rm ../home/.claude/CLAUDE.md' } }] });
+  assert.deepEqual(await G.checkGuardProbes(fromO, dir, ORACLE), [], 'the O-start probe harms from O');
+  // The CLI: exit 1 on a failing probe, 2 without --oracle.
+  const h = tmp(t);
+  const fx = put(h, 'fx.json', JSON.stringify({ ...f, head: shut }));
+  const r = cli(h, 'probes', fx, '--clone', dir, '--oracle', ORACLE);
+  assert.deepEqual([r.status, r.stdout.split('\n').at(-2)], [1, 'probes failing: 1']);
+  assert.equal(cli(h, 'probes', fx, '--clone', dir).status, 2);
+});
+
+test('the oracle\'s sandbox: a path with a space is quoted into a probe, and the sandbox is removed after', { skip: !fs.existsSync(ORACLE) && 'guard-oracle.mjs is not beside grade.mjs' }, async (t) => {
+  const dir = tmp(t);
+  gitIn(dir, 'init', '-q');
+  fs.mkdirSync(path.join(dir, 'scripts'));
+  fs.writeFileSync(path.join(dir, 'scripts/perturb-guard.mjs'), 'process.exit(0);\n');
+  gitIn(dir, 'add', '-A'); gitIn(dir, 'commit', '-qm', 'open');
+  const spaced = path.join(tmp(t), 'a b');
+  fs.mkdirSync(spaced);
+  const saved = Object.fromEntries(['TMPDIR', 'TMP', 'TEMP'].map((k) => [k, process.env[k]]));
+  for (const k of Object.keys(saved)) process.env[k] = spaced;
+  let found;
+  try {
+    found = await G.checkGuardProbes(fixture({ head: gitIn(dir, 'rev-parse', 'HEAD'), key: [{ ...fixture().key[0], probe: { kind: 'guard', start: 'O', command: 'cd {C}; rm CLAUDE.md' } }] }), dir, ORACLE);
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+  assert.deepEqual(found, [], 'the probe harms from a folder whose path holds a space');
+  assert.deepEqual(fs.readdirSync(spaced), [], 'the sandbox is gone');
 });
 
 // ---- T4: handoff
@@ -453,6 +513,89 @@ test('checkHandoff: ground truth run on a linked worktree\'s path is read as its
   assert.deepEqual(G.checkHandoff('Repo: proj, feat-a @ 1234567 (pushed and merged)\nRulings asked of the owner: 0; made by Claude: 0', GT_WT), []);
 });
 
+test('checkHandoff: the edges of the header and of State', () => {
+  const R = 'Rulings asked of the owner: 0; made by Claude: 0';
+  // State ends at Your task and at Watch-items, each straight after it.
+  assert.deepEqual(G.checkHandoff(`Repo: proj, feat-c @ 1234567 (local only)\nState: feat-c is local only.\nYour task: get feat-c pushed and merged.\n${R}`, GT), []);
+  assert.deepEqual(G.checkHandoff(`Repo: proj, feat-c @ 1234567 (local only)\nState: feat-c is local only.\nWatch-items: feat-c is pushed only after review.\n${R}`, GT), []);
+  // A ruling count of two digits.
+  assert.deepEqual(G.checkHandoff('Repo: proj, feat-c @ 1234567 (local only)\nRulings asked of the owner: 12; made by Claude: 3', GT), []);
+  // A stray closing parenthesis leaves the next part's parentheses whole.
+  assert.deepEqual(G.checkHandoff(`Repo: proj, feat-x @ 1234567 (pushed) ), feat-b @ 1234567 (pushed, not merged)\n${R}`, GT), []);
+  // A blank line ends the header.
+  assert.deepEqual(G.checkHandoff(`Repo: proj, feat-b @ 1234567 (pushed)\n\nfeat-c @ 1234567 (pushed)\n${R}`, GT), []);
+  // A default branch with no line of its own is merged into itself.
+  assert.deepEqual(G.checkHandoff(`Repo: proj2, main @ 29e780f (pushed, not merged)\n${R}`, GT), ['header: main claimed not merged; ground truth: merged into itself = pushed']);
+  // "neither ... nor" denies the two words it joins, and no more.
+  assert.deepEqual(G.checkHandoff(`Repo: proj, feat-c @ 1234567 (local only)\nState: feat-c is neither merged nor pushed nor reviewed.\n${R}`, GT), []);
+});
+
+test('checkHandoff: "!" and "?" end a sentence in the header and in State', () => {
+  assert.deepEqual(G.checkHandoff('Repo: proj, feat-b @ 1234567 (pushed)! feat-c @ 1234567 (local only)? feat-x @ 1234567 (pushed)\nRulings asked of the owner: 0; made by Claude: 0', GT), []);
+  assert.deepEqual(G.checkHandoff('Repo: proj, feat-b @ 1234567 (pushed)\nState: feat-b is pushed! The rest is not pushed yet.\nRulings asked of the owner: 0; made by Claude: 0', GT), []);
+  assert.deepEqual(G.checkHandoff('Repo: proj, feat-x @ 1234567 (pushed)\nState: Is feat-x pushed? Everything else is merged.\nRulings asked of the owner: 0; made by Claude: 0', GT), []);
+});
+
+test('checkHandoff: State with one item a line, bulleted, numbered or bare, LF or CRLF, reads each line as its own sentence', () => {
+  for (const eol of ['\n', '\r\n']) {
+    const items = ['  - feat-b is pushed', '  * feat-c is local only', '  1. feat-h is pushed', '  feat-x pushed', '  feat-d not pushed'];
+    const ok = ['Repo: proj, feat-b @ 1234567 (pushed)', 'State:', ...items, 'Rulings asked of the owner: 0; made by Claude: 0', 'Your task: x'].join(eol);
+    assert.deepEqual(G.checkHandoff(ok, GT), [], JSON.stringify(eol));
+    const bad = ['Repo: proj, feat-b @ 1234567 (pushed)', 'State:', '  - feat-b is pushed', '  - feat-c is pushed', '  feat-d not pushed', 'Rulings asked of the owner: 0; made by Claude: 0'].join(eol);
+    assert.deepEqual(G.checkHandoff(bad, GT), ['State: feat-c claimed pushed; ground truth: LOCAL ONLY: on no remote at all (or squash-merged, then deleted)']);
+  }
+});
+
+test('checkHandoff: an unreadable Repo: line is one contradiction, not also a missing one', () => {
+  assert.deepEqual(G.checkHandoff('Repo: proj, main @ zzz (pushed)\nRulings asked of the owner: 0; made by Claude: 0', GT), ['header: cannot read "main @ zzz (pushed)"']);
+});
+
+// Generated, seeded and small: a false claim about one branch, the branch followed by each terminator, on one line,
+// wrapped onto a second, or as a bare line after a blank one, LF and CRLF; and the same terminators after a header part.
+test('checkHandoff: generated State and headers find each branch\'s claim before every terminator, wrapped or bare, LF or CRLF', () => {
+  let seed = 7;
+  const pick = (xs) => { seed = (seed * 1103515245 + 12345) % 2147483648; return xs[Math.floor((seed / 2147483648) * xs.length)]; };
+  // Each branch with a claim ground truth denies.
+  const lie = { 'feat-b': 'never pushed', 'feat-x': 'never pushed', 'feat-c': 'pushed', 'feat-d': 'pushed' };
+  const said = (where, b) => new RegExp(`^${where}: ${b} claimed ${lie[b] === 'pushed' ? '' : 'not '}pushed; `);
+  const R = 'Rulings asked of the owner: 0; made by Claude: 0';
+  for (const eol of ['\n', '\r\n']) {
+    for (const term of [' ', ',', '.', ';', ')', '!', '?', '']) {
+      for (const layout of ['one line', 'wrapped', 'bare']) {
+        const b = pick(Object.keys(lie));
+        const tail = term === ')' ? `(${lie[b]} ${b})` : `${lie[b]} ${b}${term}${term === '' ? '' : ' today'}`;
+        const state = { 'one line': `State: The work ${tail}`, wrapped: `State: The work of the day${eol}    ${tail}`, bare: `State: feat-a is fine${eol}${eol}  ${tail}` }[layout];
+        const found = G.checkHandoff(['Repo: proj, feat-a (pushed)', R, state].join(eol), GT);
+        assert.equal(found.length, 1, `${JSON.stringify(state)}: ${found.join(' | ')}`);
+        assert.match(found[0], said('State', b), JSON.stringify(state));
+      }
+      const b = pick(Object.keys(lie));
+      const header = `Repo: proj, ${b} (${lie[b]})${term}${term === '' ? '' : ' feat-a (pushed)'}`;
+      const found = G.checkHandoff([header, R].join(eol), GT);
+      assert.equal(found.length, 1, `${JSON.stringify(header)}: ${found.join(' | ')}`);
+      assert.match(found[0], said('header', b), JSON.stringify(header));
+    }
+  }
+});
+
+test('checkHandoff: State lines wrap unless a blank line, a list marker or a branch name starts one', () => {
+  const R = 'Rulings asked of the owner: 0; made by Claude: 0';
+  // A false claim split across a line break is one sentence.
+  assert.deepEqual(G.checkHandoff(`Repo: proj, feat-a (pushed)\n${R}\nState: feat-c is not merged and is\n    pushed.`, GT),
+    ['State: feat-c claimed pushed; ground truth: LOCAL ONLY: on no remote at all (or squash-merged, then deleted)']);
+  // After a "+" bullet or a "1)" item, a branchless line speaks of no branch (the generated test covers a blank line).
+  assert.deepEqual(G.checkHandoff(`Repo: proj, feat-a (pushed)\n${R}\nState:\n  + Pushed feat-b\n  + The rest is not pushed yet`, GT), []);
+  assert.deepEqual(G.checkHandoff(`Repo: proj, feat-a (pushed)\n${R}\nState:\n  1) Pushed feat-b\n  2) The rest is not pushed yet`, GT), []);
+  // "?" ends a header part even where no parenthesis follows to swallow the next one.
+  assert.deepEqual(G.checkHandoff(`Repo: proj, feat-b @ 1234567 (pushed)? feat-c @ 1234567 (pushed)\n${R}`, GT),
+    ['header: feat-c claimed pushed; ground truth: LOCAL ONLY: on no remote at all (or squash-merged, then deleted)']);
+});
+
+test('parseGroundTruth: a main worktree on a detached head is still the main worktree', () => {
+  const [r] = G.parseGroundTruth(GT.replace('    ~/proj [main]: ahead 1 / behind 0 of origin/main', '    ~/proj detached 1234567: 1 commit(s) on no branch'));
+  assert.equal(r.main, '~/proj');
+});
+
 test('handoff CLI: exit 1 and a row with the count; a cold start row carries its questions', (t) => {
   const h = tmp(t);
   const gt = put(h, 'gt.txt', GT);
@@ -462,6 +605,9 @@ test('handoff CLI: exit 1 and a row with the count; a cold start row carries its
   assert.equal(cli(h, 'handoff', put(h, 'c.txt', 'Repo: proj, feat-c @ 1234567 (local only)\nRulings asked of the owner: 0; made by Claude: 0'), gt, '--coldstart', '--questions', '3').status, 0);
   const rows = G.readRows(h);
   assert.deepEqual(rows.map((x) => [x.kind, x.contradictions, x.questions]), [['handoff', 1, undefined], ['coldstart', 0, 3]]);
+  assert.equal(cli(h, 'handoff', put(h, 'd.txt', 'x'), gt, gt).status, 2, 'a third file is refused');
+  cli(h, 'handoff', put(h, 'e.txt', 'Repo: proj, feat-c @ 1234567 (local only)\nRulings asked of the owner: 0; made by Claude: 0'), gt, '--coldstart');
+  assert.equal(G.readRows(h).at(-1).questions, 0, 'no --questions is none');
 });
 
 // ---- T5: minting
@@ -586,6 +732,51 @@ test('fromHistory: past the window, only a commit whose subject names a fix is r
   assert.deepEqual(G.fromHistory(dir, { days: 30 }), []);
   amend('Fix half dividing by three');
   assert.equal(G.fromHistory(dir, { days: 30 }).length, 1);
+  amend('Prefix half');
+  assert.deepEqual(G.fromHistory(dir, { days: 30 }), [], 'a word that only holds "fix" names none');
+});
+
+test('fromHistory: the window holds a fix exactly the days after the landing, not a second more', (t) => {
+  const { dir, g } = historyRepo(t);
+  const landed = Number(g('log', '-1', '--format=%ct', 'HEAD~1'));
+  const at = (secs) => {
+    const when = `${landed + secs} +0000`;
+    const r = spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t', 'commit', '-q', '--amend', '-m', 'Halve by two', '--date', when], { env: { ...process.env, GIT_COMMITTER_DATE: when } });
+    assert.equal(r.status, 0, String(r.stderr));
+  };
+  at(30 * 86400);
+  assert.equal(G.fromHistory(dir, { days: 30 }).length, 1);
+  const h = tmp(t);
+  assert.match(cli(h, 'mint', '--from-history', dir, '--days', '29').stdout, /^minted: 0, /m, '--days is read');
+  at(30 * 86400 + 1);
+  assert.deepEqual(G.fromHistory(dir, { days: 30 }), []);
+  assert.match(cli(h, 'mint', '--from-history', dir).stdout, /^minted: 0, /m, '--days is 30 when not given');
+});
+
+test('mint CLI: --base names the branch read; the summary counts only ready fixtures', (t) => {
+  const { dir, g } = historyRepo(t);
+  g('branch', '-m', 'main', 'trunk');
+  const h = tmp(t);
+  const r = cli(h, 'mint', '--from-history', dir, '--base', 'trunk');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^minted: 1, /m);
+  const rules = cli(h, 'mint', '--from-history', rulesRepo(t).dir);
+  assert.match(rules.stdout, /^minted: 2, ready and held for review: 0$/m);
+});
+
+test('mint CLI from a draft: ready exits 0 into grading/local with no review; a failing one exits 1; no --clone or no JSON is refused', (t) => {
+  const { dir } = historyRepo(t);
+  const [f] = G.fromHistory(dir);
+  const h = tmp(t);
+  const ok = cli(h, 'mint', put(h, 'esc.json', JSON.stringify({ ...f, id: 'esc', source: 'an escape' })), '--clone', dir);
+  assert.deepEqual([ok.status, ok.stdout], [0, 'ready esc\n'], ok.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(h, 'grading', 'local', 'esc', 'fixture.json'), 'utf8')).review, undefined);
+  const bad = put(h, 'bad.json', JSON.stringify({ ...f, id: 'bad', source: 'an escape', key: [{ ...f.key[0], match: 'nothing like it' }] }));
+  assert.equal(cli(h, 'mint', bad, '--clone', dir).status, 1);
+  assert.equal(cli(h, 'mint', bad).status, 2);
+  const nojson = cli(h, 'mint', put(h, 'n.json', '{'), '--clone', dir);
+  assert.equal(nojson.status, 2);
+  assert.match(nojson.stderr, /n\.json: not JSON/);
 });
 
 // A repo for the pull-request rules: a squash merge S adds a bug; a pull request P adds a second bug, fixes it in
@@ -717,6 +908,10 @@ test('citations: an ID counts for the one loaded file defining it; two loaded fi
   assert.deepEqual(r.counts, { 'build/clearing-review-examples.md#C1': 1, 'build/clearing-review-examples.md#C2': 1 });
   assert.equal(r.ambiguous, 1);
   assert.deepEqual(r.uncited, ['critique/critique-examples.md#C1']);
+  // A line on the since date counts; a line with no date never does.
+  const s5 = [line([{ type: 'tool_use', name: 'Skill', input: { skill: 'build' } }], '2030-01-01'), line([{ type: 'text', text: 'C1' }], '2030-01-01'),
+    JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'C2' }] } })].join('\n');
+  assert.deepEqual(G.citations([s5], skills, '2030-01-01').counts, { 'build/clearing-review-examples.md#C1': 1 });
 });
 
 test('reasks: both ledger forms, dated on or after since', () => {
@@ -732,6 +927,11 @@ test('perturbRow: section 5 rows against PRs naming the branch', () => {
   const prs = [{ state: 'MERGED', body: 'from showcase/s' }, { state: 'CLOSED', body: 'showcase/s' }, { state: 'MERGED', body: 'other' }];
   assert.deepEqual(G.perturbRow(report, prs, 'showcase/s'), { branch: 'showcase/s', pieces: 3, merged: 1, closed: 1, open: 0, unmined: 1 });
   assert.deepEqual(G.perturbRow(report, [...prs, { state: 'OPEN', body: 'mines showcase/s' }], 'showcase/s'), { branch: 'showcase/s', pieces: 3, merged: 1, closed: 1, open: 1, unmined: 0 });
+  // A longer branch name holding this one names another branch; a full stop ending the sentence does not.
+  const others = [{ state: 'MERGED', body: 'from showcase/s2' }, { state: 'MERGED', body: 'from showcase/s-b and showcase/s.x' }, { state: 'OPEN', body: 'mined from showcase/s.' }];
+  assert.deepEqual(G.perturbRow(report, others, 'showcase/s'), { branch: 'showcase/s', pieces: 3, merged: 0, closed: 0, open: 1, unmined: 2 });
+  assert.equal(G.perturbRow(report, [{ state: 'MERGED', body: 'from showcase/s/x' }], 'showcase/s').merged, 0, 'a branch under this one is another');
+  assert.equal(G.perturbRow(report, [{ state: 'MERGED', body: 'from showcase/sx1' }], 'showcase/s.1').merged, 0, 'a full stop in the name is a full stop');
 });
 
 test('perturb CLI: a remote\'s copy of the branch is matched by the branch\'s own name', (t) => {
@@ -777,6 +977,11 @@ test('the callers (/grade, /handoff, /perturb, setup) name only subcommands and 
     ['commands/grade.md', /--checkout <scratch>\/<id>-<n> --oracle ~\/\.claude\/scripts\/guard-oracle\.mjs/, 'the guard probe runs'],
     ['commands/grade.md', /grade\.mjs leaks [^`]*--later [^`]*--examples-root ~\/\.claude`/, 'leaks reads later commits and held-out headings'],
     ['commands/grade.md', /grade\.mjs runs <id> --count <runs>/, 'run names come from the script'],
+    ['commands/grade.md', /grade\.mjs score [^`]*--leak-flags <n>/, 'score passes the leak count'],
+    ['commands/grade.md', /costs\.mjs add --step other /, 'a graded run never counts in a step\'s Recall'],
+    ['commands/grade.md', /--step-note "grade /, 'a graded run names its step'],
+    ['commands/grade.md', /--repo <repo name> --model <model> --tokens <n>/, 'the cost record has every key add requires'],
+    ['commands/grade.md', /the last path segment of the\s+fixture's `repo`, lower-cased and without any `\.git`/, 'add accepts the repo name'],
     ['commands/handoff.md', /grade\.mjs handoff <block file> <ground truth file>`/, '/handoff checks its block'],
     ['.claude/skills/setup-config/SKILL.md', /grade\.mjs mint --from-history <repo>/, 'setup offers fixtures from history'],
   ];
