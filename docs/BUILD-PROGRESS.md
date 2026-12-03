@@ -23,9 +23,13 @@ quoted the charter's first line, so T8 step 3 stands as written.
 | T9 | done (merged e9637f1, replayed) | 3497ad1 | review approved |
 | floor-9 batch | done (merged 632f6e0) | 62ebac2, f04a318 | verify green at 632f6e0 (grade 52/52); review needs fixes, one fix round with a kept generator test, re-check approved; 4 items left for the owner |
 
+## Finish
+
+Simplify pass 1 clean at b21f95d; loop ends. Report: docs/BUILD-REPORT-2026-12-02.md. Next: PR body, clearing review.
+
 ## Agents
 
-Spawned: 22 (probe; T1 to T9 impl and review; batch impl and review). Resumed: 4 (T4 review, T5 impl, after stalls; batch impl and review, fix round).
+Spawned: 23 (probe; T1 to T9 impl and review; batch impl and review; simplify pass 1). Resumed: 4 (T4 review, T5 impl, after stalls; batch impl and review, fix round).
 
 ## Rulings (Claude)
 
