@@ -51,6 +51,8 @@ jobs:
         run: node --test scripts/costs.test.mjs
       - if: ${{ !cancelled() }}
         run: node --test scripts/grade.test.mjs
+      - if: ${{ !cancelled() }}
+        run: node --test scripts/mistakes.test.mjs
       # What the prose says about this repository against its files.
       - if: ${{ !cancelled() }}
         run: node --test audit/self-audit.test.mjs

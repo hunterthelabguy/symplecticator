@@ -1,7 +1,7 @@
 # The Symplecticator
 
 [![test](https://github.com/hunterthelabguy/symplecticator/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/hunterthelabguy/symplecticator/actions/workflows/test.yml)
-(the scripts' nine test suites on Ubuntu and macOS, and the two guard
+(the scripts' ten test suites on Ubuntu and macOS, and the two guard
 suites, the costs suite and the grade suite also on Windows; the skills are
 prose, and an audit checks what they name against the files, not what they
 ask for)
@@ -139,6 +139,7 @@ restore from `~/.claude/setup-backups/`, using the list in
 | Ground truth (`scripts/`) | `ground-truth.sh` prints what is true in your repos right now, read from git and GitHub: pushed or not, merged or not, open pull requests with their CI and clearing-review verdicts. `/handoff` writes its block from it, and the next session runs it first. `/build`'s Stop hook and the optional resume hook rely on the same facts. `commit-scan.sh` refuses a `/perturb` commit that holds a value from your untracked scan list. |
 | Ledger (`scripts/`) | `ledger.mjs` keeps a decision ledger small. An index file beside `LEDGER.md` holds each ruling's status and the open items. The script checks that the two agree, reserves the next ruling number, settles rounds whose pull request has merged, and moves settled rulings to `LEDGER_SETTLED.md` with their text unchanged. `/handoff` runs its check once a ledger has an index: to give yours one, run `node ~/.claude/scripts/ledger.mjs init <prefix>` in the folder that holds `LEDGER.md`, where the prefix is the capital letter or letters your ruling numbers start with (`L` for `L12`). `init` marks every row `unclassified`; the index it writes says what each status means, and you set them by hand. It needs Node 18.13 or later. |
 | Costs (`scripts/`) | `costs.mjs` keeps a log of agent runs in `~/.claude/COSTS.jsonl`, one record per line. `add` validates a record, appends it and commits the log alone; `check` validates the whole log; `similar <step>` prints what that step cost before, which the cost gate quotes; `table` prints runs, tokens, findings and escapes per step for your term review. It only ever appends, so a failed write cannot empty the log. It needs Node 18.13 or later; with no Node, a record is one line of JSON you append by hand from bash or PowerShell 7. "Cost records" below shows the format. |
+| Mistake log (`scripts/`) | `mistakes.mjs log` adds one line when Claude corrects a mistake of its own: what it assumed, what was true, how it found out. Each session has its own small file in `~/.claude/mistakes/`, which belongs in no repository. `show` prints those lines, then signs of rework nobody logged, read from the transcript: stopped tasks, failed calls, near-identical commands, files edited over and over. `/reflect` starts from it, because compaction can drop a mistake that was made and fixed. It needs Node 18.13 or later. |
 | `tdd` | Test-first reference: where tests go, anti-patterns, how thick tests should be. |
 | `diagnosing-bugs` | A feedback-loop-first method for hard bugs. |
 | `verification-before-completion` | No claim of "done" or "passing" without a fresh run. |

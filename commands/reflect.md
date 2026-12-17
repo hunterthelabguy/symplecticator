@@ -11,7 +11,16 @@ Optional focus: $ARGUMENTS
 
 ## 1. Find the friction
 
-Scan the session for: facts about how this repo works learned by trial and error;
+Start from the record, not memory, since compaction shortens what you remember: run
+`node ~/.claude/scripts/mistakes.mjs show`. It prints the mistakes logged this
+session, then signs of unlogged rework from the transcript, which survives
+compaction. Mistakes Claude made and corrected come first, because the user may
+never have seen them; the user's corrections come second. A sign is a lead: read the
+transcript at that line before calling it a finding. Exit 2, or no Node, means the
+transcript was not checked: say so, and go on from memory. Keep a mistake only if
+another session would likely repeat it.
+
+Then scan the session for: facts about how this repo works learned by trial and error;
 gotchas and environment quirks (shell differences, remotes, build order); explicit
 corrections from the user; multi-step procedures repeated. If nothing is worth
 capturing, say so plainly and stop. Do not invent findings or make cosmetic edits.
@@ -38,6 +47,9 @@ file, if any. If it does not, ask before routing state.
 - Never the archival spec. Amendments route to the living plan.
 - Successor-facing runbook knowledge: `README.md`, if not already there.
 - Facts about the user, not the repo: agent memory, never committed.
+- A mistake any repo could repeat, caused by this machine or a tool: agent memory. One
+  caused by a wrong skill, command or script: a fix to that file where it is
+  maintained, proposed, not applied.
 - A repeatable procedure: a proposed command; confirm with the user before creating it.
 - Worked examples: a finding from a simplify, executing-critique,
   clearing-review or mutation pass that teaches something, correct or

@@ -120,7 +120,9 @@ Skip the reading and the interview.
    charter's cost gate bullet (where similar costs come from, and recording
    each agent with `add`), the charter's review cadence line (the figures
    come from `table`), and the addendum's config repo line (`COSTS.jsonl`
-   in place of `COSTS.md`).
+   in place of `COSTS.md`). Tell one whose charter predates the mistake log
+   to add the template's "Mistake log" bullet by hand: without it nothing is
+   logged, and `/reflect` has only the transcript's signs.
 4. Show the groups, ask for a yes per group, back up, write, and update
    `setup-source.md`. With git, record the new commit. Without git, refresh
    the baseline: move `setup-backups/baseline/` into this run's backup
@@ -376,7 +378,8 @@ Build everything in the scratch location first (see the rules):
    bullet at "it spawns no agents." Always keep the Unattended-runs bullet,
    naming only the gates that are on: it does nothing while overnight is
    off, and `/build` needs it once overnight is turned on. The /handoff,
-   Delegated-work and focus-thread bullets always stay. Drop Review cadence
+   Delegated-work and focus-thread bullets always stay, and the Mistake log
+   bullet stays if Node is installed. Drop Review cadence
    clauses for gates that are off. Write Strengths in the third person, or
    drop the section if none were named. Drop Rulings if item 6 was declined.
    Apply the fold from step 7. Remove every template comment.
@@ -533,6 +536,10 @@ is the pass, so say so to the adopter.
   `guard-oracle.mjs`, and its minting tests run git, so on Windows run it
   from Git Bash, in the background with the guard suites. Report any
   failure as it is. Without Node the grader is unavailable; say so.
+- **The mistake log works on this machine:** with Node,
+  `node --test ~/.claude/scripts/mistakes.test.mjs` must pass every test.
+  Without Node, drop the charter's "Mistake log" bullet and say that
+  `/reflect` then works from memory.
 - **Fixtures from history**, in full setup only (`update` skips it):
   offer once, with Node, to mint grading fixtures from one repository the
   adopter names, a local clone with merged pull requests and tests:

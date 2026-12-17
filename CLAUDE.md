@@ -15,10 +15,11 @@ the rest: in setup, "the owner" means you, not the maintainer.
   `bash scripts/perturb-hook.test.sh`,
   `node --test scripts/guard-oracle.test.mjs` (the guard against real
   bash), `node --test scripts/costs.test.mjs`,
-  `node --test scripts/grade.test.mjs` and
+  `node --test scripts/grade.test.mjs`,
+  `node --test scripts/mistakes.test.mjs` and
   `node --test audit/self-audit.test.mjs`, all green, then
   `node audit/self-audit.mjs` with no FAIL line (it checks what the
-  prose says about this repository against its files). CI runs all ten
+  prose says about this repository against its files). CI runs all eleven
   on Linux and macOS with the audit, and the two guard suites, the costs
   suite and the grade suite (`node --test`) on Windows.
   A check that cannot run here (the jq checks without `gh` signed in, the

@@ -80,6 +80,9 @@ adopter has on. /build relies on this rule once overnight is enabled. -->
   charter edits take effect only in a new session. A turn that ran on its own
   for about 15 minutes or more and ends waiting on the owner closes with the
   `/handoff` step 4 block, so a cold return can start fresh from it.
+- Mistake log: when Claude corrects a mistake of its own, it logs it then, with
+  no private details: `node ~/.claude/scripts/mistakes.mjs log "<assumed>"
+  "<actual>" "<how found>"`. `/reflect` reads the log first.
 - Delegated work: take the stronger move, but never make large and silent
   decisions; narrate only what is novel.
 - At most 3 live focus threads (listed in the addendum); retire a thread when
