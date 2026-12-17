@@ -46,7 +46,7 @@ test('suites: one left out of the workflow, the setup check or the verify line; 
   expects(check, swap(SETUP, 'bash ~/.claude/scripts/commit-scan.test.sh', 'the scan suite'), 'step 10 does not name scripts/commit-scan.test.sh');
   expects(check, swap('CLAUDE.md', '`node --test audit/self-audit.test.mjs`', 'the audit suite'), 'the Verify bullet does not name audit/self-audit.test.mjs');
   expects(check, add('scripts/new.test.sh', 'true\n'), 'the Verify bullet does not name scripts/new.test.sh',
-    'the suites job does not name scripts/new.test.sh', 'step 10 does not name scripts/new.test.sh', 'README.md says nine suites; there are 10', 'CLAUDE.md says ten suites; there are 11');
+    'the suites job does not name scripts/new.test.sh', 'step 10 does not name scripts/new.test.sh', 'README.md says ten suites; there are 11', 'CLAUDE.md says eleven suites; there are 12');
   // A suite of the repository's own is not asked of setup, which runs on the adopter's machine.
   const own = problems(check, add('audit/new.test.mjs', ''));
   assert.ok(own.some((p) => p.includes('the suites job does not name audit/new.test.mjs')));
