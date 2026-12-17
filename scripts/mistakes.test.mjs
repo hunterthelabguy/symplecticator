@@ -28,6 +28,12 @@ const run = (dir, id, ...args) => spawnSync(process.execPath, [SCRIPT, ...args],
 test('an admission is found, ordinary prose is not', () => {
   assert.equal(scan(lines(say('Fine so far. I misread the count. Moving on.'))).admitted[0].text, 'I misread the count.');
   assert.equal(scan(lines(say('This is actually the wrong folder for it.'))).admitted.length, 0);
+  assert.equal(scan(lines(say('Correction: the count is 27.'))).admitted.length, 1);
+  assert.equal(scan(lines(say('I miss nothing here.'))).admitted.length, 0);
+});
+
+test('a subagent\'s lines inside the session are skipped', () => {
+  assert.equal(scan(lines({ ...say('I was wrong.'), isSidechain: true })).admitted.length, 0);
 });
 
 test('a stopped task and a failed call are found; a call that worked is not', () => {
@@ -46,14 +52,39 @@ test('a reworked command is found; an identical or unrelated one is not', () => 
   assert.equal(scan(lines(call('Bash', { command: a }), call('Bash', { command: 'node --test scripts/one.mjs scripts/two.mjs && echo done' }))).reruns.length, 0);
 });
 
+test('reruns: PowerShell counts, and the threshold, length floor and window hold', () => {
+  const a = 'grep -rn "colour" docs notes plans reviews --include=file.md';
+  const b = 'grep -rn "color" docs notes plans reviews --include=file.md';
+  assert.equal(scan(lines(call('PowerShell', { command: a }), call('PowerShell', { command: b }))).reruns.length, 1);
+  // Half the words shared: below 0.7, not a rerun.
+  assert.equal(scan(lines(call('Bash', { command: 'grep -rn colour docs notes plans' }),
+    call('Bash', { command: 'grep -rn colour docs notes plans extra words added here now' }))).reruns.length, 0);
+  // Short commands are never compared.
+  assert.equal(scan(lines(call('Bash', { command: 'git log -n 5 --oneline docs a' }), call('Bash', { command: 'git log -n 5 --oneline docs b' }))).reruns.length, 0);
+  // Only the last five commands are compared.
+  const fillers = ['node --test alpha.mjs beta.mjs gamma.mjs delta.mjs', 'git log --oneline --graph --decorate -n 40 main',
+    'ls -la src/components/widgets/legacy/assets', 'curl -s https://example.test/api/health | jq .status',
+    'python -X utf8 tools/render.py --out build/site --clean'];
+  const other = (i) => call('Bash', { command: fillers[i - 1] });
+  assert.equal(scan(lines(call('Bash', { command: a }), ...[1, 2, 3, 4, 5].map(other), call('Bash', { command: b }))).reruns.length, 0);
+  assert.equal(scan(lines(call('Bash', { command: a }), ...[1, 2, 3, 4].map(other), call('Bash', { command: b }))).reruns.length, 1);
+});
+
 test('a file is listed at the third edit, not the second', () => {
   const e = call('Edit', { file_path: 'x.md' });
   assert.equal(scan(lines(e, e)).reedits.length, 0);
   assert.equal(scan(lines(e, e, e)).reedits.length, 1);
 });
 
+test('writes and every edit tool count toward one file however its path is spelled', () => {
+  const s = scan(lines(call('Write', { file_path: 'd/x.md' }), call('MultiEdit', { file_path: 'd\\x.md' }), call('Edit', { file_path: 'd/x.md' }),
+    call('NotebookEdit', { notebook_path: 'n.ipynb' }), call('NotebookEdit', { notebook_path: 'n.ipynb' }), call('NotebookEdit', { notebook_path: 'n.ipynb' })));
+  assert.deepEqual(s.reedits.map((r) => r.text), ['d/x.md, 3 times', 'n.ipynb, 3 times']);
+});
+
 test('only typed messages count as the user; compactions and bad lines are counted', () => {
-  const s = scan(`${lines(human('no, the other one'), { ...human('summary'), origin: undefined },
+  const reminded = human([{ type: 'text', text: '<system-reminder>\nnote</system-reminder>' }, { type: 'text', text: 'no, the other one' }]);
+  const s = scan(`${lines(reminded, { ...human('summary'), origin: undefined },
     { type: 'system', subtype: 'compact_boundary' })}\n{broken`);
   assert.deepEqual(s.said, [{ line: 1, text: 'no, the other one' }]);
   assert.equal(s.compactions, 1);
@@ -74,6 +105,7 @@ test('log keeps one file per session, one valid line per mistake', (t) => {
 test('log refuses a missing part and an id that is a path', (t) => {
   const dir = home(t);
   assert.equal(run(dir, 'aaa', 'log', 'only', 'two').status, 2);
+  assert.equal(run(dir, 'aaa', 'log', 'a', ' ', 'c').status, 2);
   assert.equal(run(dir, '../x', 'log', 'a', 'b', 'c').status, 2);
   assert.equal(fs.existsSync(path.join(dir, 'mistakes')), false);
 });
@@ -90,4 +122,16 @@ test('show reads the log and the transcript, and a missing transcript is an erro
   const ok = run(dir, 'zzz', 'show', 'aaa');
   assert.equal(ok.status, 0);
   assert.match(ok.stdout, /Claude said it was wrong: 1/);
+});
+
+test('show prints the count in full and only the latest 15 of a section', (t) => {
+  const dir = home(t);
+  fs.mkdirSync(path.join(dir, 'projects', 'p'), { recursive: true });
+  const sixteen = Array.from({ length: 16 }, (_, i) => say(`I was wrong, number ${i + 1}.`));
+  fs.writeFileSync(path.join(dir, 'projects', 'p', 'aaa.jsonl'), lines(...sixteen));
+  const out = run(dir, 'aaa', 'show').stdout;
+  assert.match(out, /Claude said it was wrong: 16/);
+  assert.doesNotMatch(out, /\[1\] /);
+  assert.match(out, /\[2\] .*number 2\./);
+  assert.match(out, /the latest 15 shown/);
 });

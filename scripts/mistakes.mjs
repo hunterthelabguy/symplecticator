@@ -18,7 +18,11 @@ const ID = /^[A-Za-z0-9-]+$/;
 const one = (s, n = 220) => { const t = String(s).replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n)}...` : t; };
 
 // Claude saying it was wrong. Narrow on purpose: a bare "actually" or "wrong" matches ordinary prose.
-const ADMITS = /\b(I was wrong|that was wrong|I (?:mis\w+|overstated|missed|had (?:it|that|the \w+) (?:backwards|wrong))|my (?:mistake|error)|was my mistake|I should have|correction:|turned out to be wrong)\b/i;
+// "correction:" sits outside the final \b, which would need a word character right after the colon.
+const ADMITS = /\b(?:(?:I was wrong|that was wrong|I (?:mis(?!s\b)\w+|overstated|missed|had (?:it|that|the \w+) (?:backwards|wrong))|my (?:mistake|error)|was my mistake|I should have|turned out to be wrong)\b|correction:)/i;
+const EDITS = { Edit: 'file_path', Write: 'file_path', MultiEdit: 'file_path', NotebookEdit: 'notebook_path' };
+// One file, however the path was spelled: slashes always, case where the file system ignores it.
+const fold = process.platform === 'win32' || process.platform === 'darwin' ? (p) => p.replaceAll('\\', '/').toLowerCase() : (p) => p.replaceAll('\\', '/');
 
 const words = (s) => new Set(s.match(/[\w./-]+/g) ?? []);
 function alike(a, b) {
@@ -47,13 +51,14 @@ export function scan(text) {
         if (hit) out.admitted.push({ line, text: one(hit) });
       } else if (d.type === 'assistant' && b.type === 'tool_use') {
         const { name, input = {} } = b;
-        const gist = one(input.command ?? input.file_path ?? JSON.stringify(input), 160);
+        const gist = one(input.command ?? input.file_path ?? input.notebook_path ?? JSON.stringify(input), 160);
         calls.set(b.id, `${name}: ${gist}`);
         if (name === 'TaskStop') out.stopped.push({ line, text: gist });
-        if (name === 'Edit' || name === 'Write') {
-          const lines = edits.get(input.file_path) ?? [];
-          lines.push(line);
-          edits.set(input.file_path, lines);
+        if (EDITS[name] && input[EDITS[name]]) {
+          const key = fold(String(input[EDITS[name]]));
+          const seen = edits.get(key) ?? { file: input[EDITS[name]], lines: [] };
+          seen.lines.push(line);
+          edits.set(key, seen);
         }
         if (name === 'Bash' || name === 'PowerShell') {
           const cmd = input.command ?? '';
@@ -65,12 +70,13 @@ export function scan(text) {
       } else if (d.type === 'user' && b.type === 'tool_result' && b.is_error) {
         const said = Array.isArray(b.content) ? b.content.map((c) => c.text ?? '').join(' ') : b.content;
         out.failed.push({ line, text: `${calls.get(b.tool_use_id) ?? 'unknown call'} -> ${one(said, 160)}` });
-      } else if (d.type === 'user' && b.type === 'text' && d.origin?.kind === 'human') {
+      } else if (d.type === 'user' && b.type === 'text' && d.origin?.kind === 'human' && !/^\s*<system-reminder>/.test(b.text)) {
+        // A reminder the harness puts in front of a typed message is not something the user said.
         out.said.push({ line, text: one(b.text, 300) });
       }
     }
   });
-  for (const [file, lines] of edits) if (lines.length >= 3) out.reedits.push({ line: lines[0], text: `${file}, ${lines.length} times` });
+  for (const { file, lines } of edits.values()) if (lines.length >= 3) out.reedits.push({ line: lines[0], text: `${file}, ${lines.length} times` });
   return out;
 }
 
