@@ -321,7 +321,13 @@ else
     {number:9, title:"t", headRefName:"b", isDraft:false, headRefOid:"'$H'", body:"## Review findings not fixed",
      statusCheckRollup:[]},
     {number:10, title:"t", headRefName:"b", isDraft:false, headRefOid:"'$H'",
-     body:"Summary.\r\n**Clearing review:** CLEARED at `abc1234`\r\nVerify: green.", statusCheckRollup:[]}
+     body:"Summary.\r\n**Clearing review:** CLEARED at `abc1234`\r\nVerify: green.", statusCheckRollup:[]},
+    {number:11, title:"t", headRefName:"b", isDraft:false, headRefOid:"'$H'",
+     body:"Review: a at abc1234\nReview: round 2, NOT CLEARED, 2 majors, at abc1234", statusCheckRollup:[]},
+    {number:12, title:"t", headRefName:"b", isDraft:false, headRefOid:"'$H'",
+     body:"Review: round 1, not cleared at abc1234\nReview: Notary, unskipped, at abc1234", statusCheckRollup:[]},
+    {number:13, title:"t", headRefName:"b", isDraft:false, headRefOid:"'$H'",
+     body:"Review: <reviewer> at abc1234", statusCheckRollup:[]}
   ] | '
   gh api rate_limit --jq "$fixtures$PR_JQ" >"$T/verdicts.txt" 2>&1
   sed 's/^/      | /' "$T/verdicts.txt"
@@ -338,7 +344,23 @@ else
   check "review with no colon: no Review line" has "$T/verdicts.txt" "#9 [b] no CI, no Review line: t"
   check "review: on a middle line of a CRLF body: unreadable" \
     has "$T/verdicts.txt" "#10 [b] no CI, Review line unreadable: t"
+  check "a last line that denies the clearance never reads as cleared" \
+    has "$T/verdicts.txt" "#11 [b] no CI, Review line unreadable: t"
+  check "only the last line's own words deny it, as whole words" has "$T/verdicts.txt" "#12 [b] no CI, cleared at head: t"
+  check "the template's placeholder is no review" has "$T/verdicts.txt" "#13 [b] no CI, Review line unreadable: t"
 fi
+
+# A stash is on no branch, in no status and on no remote: counted, with the newest one's age and subject. None, no line.
+git_q init -b main "$T/st"
+git_q -C "$T/st" commit --allow-empty -m base
+echo a >"$T/st/f" && git_q -C "$T/st" add f && git_q -C "$T/st" stash push -m "older work"
+echo b >"$T/st/f" && git_q -C "$T/st" add f && git_q -C "$T/st" stash push -m "newer work"
+run "$T/gt-st.txt" --no-fetch "$T/st"
+check "two stashes: counted, the newest named" green "$T/gt-st.txt" $? "stashes: 2, on this disk only (newest "
+check "the newest stash's subject, not the older one's" eval 'has "$T/gt-st.txt" "newer work)" && lacks "$T/gt-st.txt" "older work"'
+git_q -C "$T/st" stash clear
+run "$T/gt-st0.txt" --no-fetch "$T/st"
+check "no stash: no line" eval 'green "$T/gt-st0.txt" '$?' "GROUND TRUTH: complete" && lacks "$T/gt-st0.txt" "stashes:"'
 
 # Showcase branches: with only one inside 14 days, no header; a local one past 14 days is listed with its age, once
 # though it is also pushed, as is a pushed one no local branch holds; one inside 14 days is not, nor is an old branch

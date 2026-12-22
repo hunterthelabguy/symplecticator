@@ -30,6 +30,17 @@ test('an admission is found, ordinary prose is not', () => {
   assert.equal(scan(lines(say('This is actually the wrong folder for it.'))).admitted.length, 0);
   assert.equal(scan(lines(say('Correction: the count is 27.'))).admitted.length, 1);
   assert.equal(scan(lines(say('I miss nothing here.'))).admitted.length, 0);
+  for (const s of ['I also made a mistake: the script was still being read.', 'I made two errors there.', 'One correction to what I told you: it was filed.',
+    'A correction to my earlier note: it is LF.']) assert.equal(scan(lines(say(s))).admitted.length, 1, s);
+  for (const s of ['I made a list of errors.', 'The reviewer made a mistake.', 'The correction to the docs landed.']) assert.equal(scan(lines(say(s))).admitted.length, 0, s);
+});
+
+test('an answer to a question card is something the user said, the answer first; another tool\'s result is not', () => {
+  const answered = (id, answers) => ({ ...result(id, false, 'Your questions have been answered'), toolUseResult: { answers } });
+  const s = scan(lines(call('AskUserQuestion', { questions: [] }, 'q'), answered('q', { 'Which one?': 'Neither, start over', 'Go?': ['Yes', 'Now'] }),
+    call('Bash', { command: 'ls' }, 'b'), answered('b', { 'Which one?': 'x' }), call('AskUserQuestion', { questions: [] }, 'n'), result('n', false, 'only the text')));
+  assert.deepEqual(s.said, [{ line: 2, text: 'answered "Neither, start over" to: Which one?' }, { line: 2, text: 'answered "["Yes","Now"]" to: Go?' },
+    { line: 6, text: 'answered: only the text' }]);
 });
 
 test('a subagent\'s lines inside the session are skipped', () => {

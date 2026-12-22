@@ -144,7 +144,7 @@ The block is a claim; git and GitHub are the facts. Before writing it, run
 touched, and write the header and State from its output, never from memory: a
 branch is pushed or merged only where the script says so. Exit 2 means a probe
 failed: name the UNKNOWN section in State rather than claim it clean. Anything
-it shows on this disk only (LOCAL ONLY, uncommitted, commits not pushed) that
+it shows on this disk only (LOCAL ONLY, uncommitted, commits not pushed, stashes) that
 this session touched is landed now or named in State with its path.
 
 This block is for the next agent, not the owner. It is a fenced block of dense prose
@@ -189,7 +189,8 @@ Before emitting, check the block against the ground truth you just ran:
 save the block and that output to scratch files and run
 `node ~/.claude/scripts/grade.mjs handoff <block file> <ground truth file>`.
 Each `contradiction:` line is a claim the facts do not back: fix it in the
-block. Run the check once; its row in `~/.claude/grades.jsonl` records what
+block. A `not checked:` line is a probe that failed, so no claim it covers is
+backed: name it in State. Run the check once; its row in `~/.claude/grades.jsonl` records what
 the first draft got wrong, which is the grade.
 
 ## 5. Human handoff (opt-in: only when the hint says "human")

@@ -151,7 +151,10 @@ fold runs in a fresh context that reads the plan file, the pass's report
 and patch, and the decisions made since; never resume the drafter or an
 earlier fold's agent, whose context grows with every round (four resumed
 folds of one plan once ran 585k, 754k, 818k and 888k tokens, and the
-plan's route came to more than three times the top of its estimate). Each
+plan's route came to more than three times the top of its estimate). A
+fold is its own cost step: record it as `--step fold`, and at the cost gate
+quote `similar fold` beside `similar executing-critique`, since a pass that
+finds anything buys both. Each
 pass's cost record (if the cost gate is on) gives `--tasks-done` and
 `--tasks-total` and, from pass 2, `--first-changed`, the first task whose
 block changed since the last pass: the data a prefix-reuse scheme would

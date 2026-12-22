@@ -16,7 +16,9 @@ Start from the record, not memory, since compaction shortens what you remember: 
 session, then signs of unlogged rework from the transcript, which survives
 compaction. Mistakes Claude made and corrected come first, because the user may
 never have seen them; the user's corrections come second. A sign is a lead: read the
-transcript at that line before calling it a finding. Exit 2, or no Node, means the
+transcript at that line before calling it a finding. A zero is not proof, since the
+transcript can lack messages written between tool calls: add what you remember
+correcting. Exit 2, or no Node, means the
 transcript was not checked: say so, and go on from memory. Keep a mistake only if
 another session would likely repeat it.
 

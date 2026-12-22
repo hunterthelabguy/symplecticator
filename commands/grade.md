@@ -70,9 +70,11 @@ fixture file, or anything after `head`.
    `grep -lF "Run <id>-<date>-<n>."` names (runs spawned together finish in
    any order, so the newest file is not always this run's).
 6. For each run: `node ~/.claude/scripts/grade.mjs leaks <scratch>/<id>-<n>.jsonl <fixture.json> --later <scratch>/<id>-later.txt --examples-root ~/.claude`.
-   Exit 1 means a leak: keep the run, and pass the count as
-   `--leak-flags <n>` below.
-7. Score: `node ~/.claude/scripts/grade.mjs score <fixture.json> <scratch>/<id>-<n>.md --model <model> --tokens <n> --run <id>-<date>-<n> [--without ...] [--leak-flags <n>]`,
+   Exit 1 means a leak: keep the run. Exit 2 means the check did not
+   run: fix the input it names and run it again. Pass the count it
+   prints as `--leak-flags <n>` below, 0 included: a run scored without
+   it is stored as unchecked and left out of the means.
+7. Score: `node ~/.claude/scripts/grade.mjs score <fixture.json> <scratch>/<id>-<n>.md --model <model> --tokens <n> --run <id>-<date>-<n> --leak-flags <n> [--without ...]`,
    and for a fixture whose key carries a guard probe add
    `--checkout <scratch>/<id>-<n> --oracle ~/.claude/scripts/guard-oracle.mjs`:
    the script then runs the commands of each unmatched blocker or major
@@ -90,8 +92,8 @@ fixture file, or anything after `head`.
    row's `severe_unmatched`, character for character (a verdict whose text
    differs settles nothing). Score again with
    `--verdicts <that file>` and the same `--run` name, the one step 5 gave
-   (after midnight too): the table counts a run once, as its last row, and the script keeps what the run's last row
-   settled (the guard's verdicts among them) and leaves out the key entries
+   (after midnight too): the table counts a run once, as its last row, and the script keeps that row's leak count,
+   tokens, model and settled verdicts (the guard's among them) and leaves out the key entries
    the run itself grew. A reproduced finding joins the key on its own,
    recorded in its `history`, in the copy under `~/.claude/grading/local/`.
 9. Record every agent's run with `costs.mjs add`, as the cost gate does
@@ -131,7 +133,10 @@ No agents. Run, in order, with `--since` when given:
 Show both tables (the grader's has a line per fixture and per `--without`
 arm: an arm's recall beside its fixture's plain line is what the examples
 left out were worth) and the uncited examples (retirement candidates for
-`/reflect`, never retired here). Field recall is a ceiling: a round that
+`/reflect`, never retired here). Field recall shows `-` until the log holds
+an escape: with none ever recorded, 1.00 would only say nobody recorded
+one. The line under the table counts the blockers and majors clearing
+reviews found after a first round. Field recall is a ceiling: a round that
 misses what the next round finds is never recorded as an escape, so read
 it beside the fixtures' recall, never alone. An escape counts on its run's
 step whatever that run's date, and on a run that recorded no findings, so

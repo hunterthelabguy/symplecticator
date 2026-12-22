@@ -136,6 +136,8 @@ else
   check "Review not at line start does not count" \
     [ "$(verdict '[{"body": "Clearing Review: Opus at abc1234"}]')" = "false|false" ]
   check "null body" [ "$(verdict '[{"body": null}]')" = "false|false" ]
+  check "a line that denies the clearance does not count" \
+    [ "$(verdict '[{"body": "Review: a at abc1234\nReview: round 2, NOT CLEARED, at abc1234"}]')" = "false|false" ]
 
   REVIEW_DEF=$(sed -n '/^def review:/,/end end;$/p' "$GT")
   if [ -z "$REVIEW_DEF" ]; then
@@ -148,7 +150,11 @@ else
       '"Review: Opus at ABC1234"' '"Review: at abc1234"' '"Review:  at abc1234"' '"Review:  Opus at abc1234"'
       '"Review: Opus at abc123"'
       '"Review: Opus at abc1234abc1234abc1234abc1234abc1234abc123"'
-      '"x\nReview: A at abc1234 CLEARED\nReview: B at abc1234"' null)
+      '"x\nReview: A at abc1234 CLEARED\nReview: B at abc1234"' null
+      '"Review: A at abc1234\nReview: round 2, NOT CLEARED, at abc1234"' '"Review: not cleared at abc1234\nReview: B at abc1234"'
+      '"Review: <reviewer> at abc1234"' '"Review: skipped at abc1234"' '"Review: pending at abc1234"' '"Review: never at abc1234"'
+      '"Review: uncleared at abc1234"' '"Review: unreviewed at abc1234"' '"Review: refused at abc1234"'
+      '"Review: rejected at abc1234"' '"Review: failed at abc1234"' '"Review: Notary, unskipped, at abc1234"')
     all="[$(IFS=,; printf '%s' "${bodies[*]}")]"
     # The programs are built outside "$(...)": bash 3.2 brace-expands {a, b} in a quoted string nested there.
     gate_prog="$all | map([{body: .}] | ($GATE_JQ) | split(\"\t\")[0]) | join(\" \")"

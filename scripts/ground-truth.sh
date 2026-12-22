@@ -89,7 +89,9 @@ remote_github() { # <url>
 # passed, was skipped or was neutral, so STALE or anything unfinished is "running") and the clearing-review
 # verdict (the last `Review: <who> at <sha>` line in the body against the PR head). With no such line, a line that
 # says "review:" in any case and any place is a Review line in a form the scripts cannot read: "Review line
-# unreadable", which is no clearance either.
+# unreadable", which is no clearance either. So is a last Review line whose words before "at" deny the clearance
+# ("NOT CLEARED, 2 majors, at <sha>", "skipped", "pending") or still hold the template's "<": it names the head,
+# and it does not clear it. A word the list lacks still reads as cleared, so the form stays the rule.
 PR_JQ='
 def verdict: [ .statusCheckRollup[]?
                | if (.status // "COMPLETED") != "COMPLETED" then "PENDING" else (.conclusion // .state // "PENDING") end ]
@@ -102,6 +104,8 @@ def review: .headRefOid as $head
   | [ (.body // "") | splits("\r?\n") ] as $lines
   | [ $lines[] | capture("^[ \t]*Review: (?P<who>.+) at `?(?P<sha>[0-9a-f]{7,40})`?[ \t.]*$") ]
   | if length == 0 then (if any($lines[]; test("review:"; "i")) then "Review line unreadable" else "no Review line" end)
+    elif (.[-1].who | test("<|\\b(not|never|uncleared|unreviewed|skipped|pending|refused|rejected|failed)\\b"; "i"))
+      then "Review line unreadable"
     else .[-1].sha as $sha
       | if ($head | startswith($sha)) then "cleared at head"
         else "review STALE (review \($sha[0:9]), head \($head[0:9]))" end end;
@@ -290,6 +294,13 @@ for repo in ${REPOS[@]+"${REPOS[@]}"}; do
   if [ -n "$others" ]; then
     echo "  branches with no worktree, not in ${base:-a remote}:"
     printf '%s' "$others"
+  fi
+
+  # Stashes: work on no branch, in no status and on no remote, shared by every worktree of the repo.
+  if ! stashes=$(git -C "$repo" stash list --format='%cr: %gs' 2>/dev/null); then
+    unknown "git stash list failed: stashes not checked"
+  elif [ -n "$stashes" ]; then
+    echo "  stashes: $(printf '%s\n' "$stashes" | wc -l | tr -d ' '), on this disk only (newest ${stashes%%$'\n'*})"
   fi
 
   # Showcase branches (from /perturb) past 14 days, local or pushed, each listed once (a local branch stands for

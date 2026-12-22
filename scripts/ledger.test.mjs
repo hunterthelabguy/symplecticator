@@ -471,6 +471,37 @@ test('next counts no line that only looks like an entry, and counts one inside a
   assert.equal(L.next(fenced), 'R51');
 });
 
+test('check names a heading that is written as an entry and not read as one, and next does not hand out its number', (t) => {
+  const rows = { 'LEDGER_INDEX.md': index('R', [['R1', 'standing']]) };
+  for (const line of ['### R9 (2030-01-03): one # too many', '# R9 (2030-01-03): one too few', '## R9, 2030-01-03: a comma', '## R9',
+    '**R9 (2030-01-03): bold.** "x"', '## **R9** (2030-01-03): bold']) {
+    const dir = repo(t, { 'LEDGER.md': `${ledger('R1')}\n${line}\n\n"x"\n`, ...rows });
+    assert.deepEqual(L.check(dir).problems, [`R9: LEDGER.md has a heading that is not read as an entry: "${line}"; write it as "## R9 (<date>): <title>"`]);
+    assert.equal(L.next(dir), 'R10', line);
+  }
+  const settled = repo(t, { 'LEDGER.md': ledger('R1'), 'LEDGER_SETTLED.md': '# S\n\n### R7 (2030-01-03): x\n', ...rows });
+  assert.match(L.check(settled).problems.join(), /^R7: LEDGER_SETTLED\.md has a heading/);
+});
+
+test('check leaves alone a heading that speaks of a ruling, another prefix, a longer number and a fenced line', (t) => {
+  for (const line of ['### R9 and R8 compared', '### R9: what it changes', '## 2030-01-03: R9 applied', '### K9 (2030-01-03): other', '### R9a (2030-01-03): part',
+    '**R9** stands.', '- **R9**: still open', '  ### R9 (2030-01-03): indented', '~~~\n### R9 (2030-01-03): an example\n~~~', '~~~\n```\n### R9\n~~~~']) {
+    const dir = repo(t, { 'LEDGER.md': `${ledger('R1')}\n${line}\n\n"x"\n`, 'LEDGER_INDEX.md': index('R', [['R1', 'standing']]) });
+    assert.deepEqual(L.check(dir).problems, [], line);
+  }
+  // A fence that closes ends its hold: the stray after it is found.
+  const after = repo(t, { 'LEDGER.md': `${ledger('R1')}\n~~~\nx\n~~~\n### R9\n`, 'LEDGER_INDEX.md': index('R', [['R1', 'standing']]) });
+  assert.match(L.check(after).problems.join(), /^R9: /);
+});
+
+test('check names a supersession loop once, and passes a chain that ends at a ruling that stands', (t) => {
+  const by = (...pairs) => pairs.map(([id, next]) => (next ? [id, 'superseded', 'LEDGER.md', 'none', next] : [id, 'standing']));
+  const problems = (...pairs) => L.check(repo(t, { 'LEDGER.md': ledger(...pairs.map(([id]) => id)), 'LEDGER_INDEX.md': index('R', by(...pairs)) })).problems;
+  assert.deepEqual(problems(['R1', 'R2'], ['R2', 'R3'], ['R3']), []);
+  assert.deepEqual(problems(['R1', 'R1']), ['R1: superseded in a loop (R1 by R1), so no ruling of it stands']);
+  assert.deepEqual(problems(['R1', 'R2'], ['R2', 'R3'], ['R3', 'R2']), ['R2: superseded in a loop (R2 by R3 by R2), so no ruling of it stands']);
+});
+
 test('next counts a heading or bullet line whose number has a full stop, a bracket or a colon after it', (t) => {
   // Inside a fenced block a line is no entry, so only next's scan of the lines can find its number.
   for (const [line, want] of [['## R40(2030-01-03): c', 'R41'], ['- **R60:** "x"', 'R61'], ['## R70. c', 'R71']]) {

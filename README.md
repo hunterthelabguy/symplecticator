@@ -224,13 +224,13 @@ escape=$(node ~/.claude/scripts/costs.mjs add --kind escape --run "$run" --class
 node ~/.claude/scripts/costs.mjs add --kind void --supersedes "$escape" --note "a duplicate of an escape already recorded"
 ```
 
-The step is one of eight:
+The step is one of nine:
 
 - `reading-critique`: a critique or review that reads and does not build.
 - `executing-critique`: a plan critique that executes the plan in a
   scratch tree.
-- `draft`: drafting a spec or a plan, or folding critique findings into
-  one.
+- `fold`: folding a critique's findings into the plan or spec it read.
+- `draft`: drafting a spec or a plan.
 - `implement`: a build implementer, a fix round included.
 - `task-review`: a build task review, a re-check included.
 - `simplify`: a simplify pass.

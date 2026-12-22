@@ -450,7 +450,7 @@ test('6.6: add --help, and add with no flags, print every key of each kind, whet
     'A run record (the default):', 'An escape record (--kind escape):',
     '  --date <value>: default today; an ISO date',
     '  --repo <value>: required; lower-case letters, digits, dot, underscore, hyphen',
-    '  --step <value>: required; one of reading-critique, executing-critique, draft, implement, task-review, simplify, clearing-review, other',
+    '  --step <value>: required; one of reading-critique, executing-critique, fold, draft, implement, task-review, simplify, clearing-review, other',
     '  --step-note <value>: required with step other, and only then; one line of text',
     '  --effort <value>: optional; lower-case letters, digits, dot, hyphen',
     '  --resumed: optional; true, or absent',
@@ -671,6 +671,47 @@ test('6.4: recall is the findings but nits over those and the escapes, shown onl
   assert.match(row('clearing-review'), / \| 1 \| 0\.50 \|$/);
   assert.match(row('task-review'), / \| 0 \| - \|$/);
   assert.match(row('simplify'), / \| 1 \| - \|$/);
+});
+
+test('6.4: with no escape in the log, recall is not shown: 1.00 would say no miss was made, when none was recorded', (t) => {
+  const dir = folder(t);
+  const reviews = [run('0001', '2030-01-10', 100, { step: 'clearing-review', read: 'abc', findings: { major: 1 } }),
+    run('0002', '2030-01-10', 100, { step: 'task-review', read: 'abc', findings: { minor: 2 } })];
+  const recall = () => C.table(at(dir)).out.split('\n').filter((r) => / (clearing|task)-review \|/.test(r)).map((r) => r.split(' | ').at(-1));
+  write(dir, reviews);
+  assert.deepEqual(recall(), ['- |', '- |']);
+  write(dir, [...reviews, escape({ id: '2030-01-11-e001', date: '2030-01-11', run: 'an older run' })]);
+  assert.deepEqual(recall(), ['1.00 |', '1.00 |'], 'one escape anywhere shows that escapes are being logged');
+  write(dir, [...reviews, escape({ id: '2030-01-11-e001', date: '2030-01-11', run: 'an older run' }),
+    voided({ id: '2030-01-12-0f01', date: '2030-01-12', supersedes: '2030-01-11-e001' })]);
+  assert.deepEqual(recall(), ['- |', '- |'], 'a voided escape is none');
+});
+
+test('6.4: the last line counts the blockers and majors clearing reviews found after a first round', (t) => {
+  const dir = folder(t);
+  const clear = (n, date, findings, over = {}) => run(n, date, 100, { step: 'clearing-review', read: 'abc', findings, ...over });
+  const last = (range) => C.table(at(dir), range).out.split('\n').at(-1);
+  write(dir, [
+    clear('0001', '2030-01-10', { major: 2, minor: 9 }, { pr: 'PR 1' }),
+    clear('0002', '2030-01-10', { major: 4 }, { pr: 'PR 2' }),
+    clear('0003', '2030-01-11', { blocker: 1, major: 1 }, { pr: 'PR 1' }),
+    clear('0004', '2030-01-11', { major: 8 }, { pr: 'PR 1', repo: 'other-repo' }),
+    clear('0005', '2030-01-12', { major: 16 }, { round: 3 }),
+    clear('0006', '2030-01-12', { major: 32 }),
+    clear('0007', '2030-01-12', { major: 64 }),
+    clear('0008', '2030-01-12', { major: 128 }, { pr: 'PR 2', round: 1 }),
+    run('0009', '2030-01-12', 100, { step: 'task-review', read: 'abc', findings: { major: 256 }, round: 2 }),
+    clear('0010', '2030-01-13', { major: 512 }, { plan: 'P' }),
+    clear('0011', '2030-01-13', { major: 1024 }, { plan: 'P' }),
+  ]);
+  // Later: 0003 by its place in PR 1, 0005 by its round key, 0011 by its place under a plan. A round key beats the
+  // place (0008); the same pull
+  // request number in another repo is another series (0004); with no pull request, plan or round, a first round.
+  assert.equal(last(), 'clearing-review blockers and majors found after a first round: 1042 of 1792');
+  assert.equal(last({ since: '2030-01-11', until: '2030-01-11' }), 'clearing-review blockers and majors found after a first round: 2 of 10',
+    'the place in a series counts rounds before the range');
+  write(dir, [clear('0001', '2030-01-10', { minor: 3 }, { round: 2 })]);
+  assert.equal(last(), 'escapes with no linked run: 0', 'no line with no blocker or major');
 });
 
 test('6.5: similar and table skip a line that is not a valid record and say so, unless a later line supersedes it', (t) => {

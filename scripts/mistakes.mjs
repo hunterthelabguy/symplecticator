@@ -2,7 +2,9 @@
 // mistakes.mjs: what this session got wrong, for /reflect. `log` appends one JSON line per corrected mistake
 // to ~/.claude/mistakes/<session id>.jsonl (one file per session, never tracked). `show` prints those lines,
 // then signs of unlogged rework found in the session's transcript, which survives compaction.
-// The signs are leads to check, not findings. No dependencies.
+// The signs are leads to check, not findings, and a zero is not proof: the harness can leave messages Claude wrote
+// between tool calls out of the transcript (seen 2026-12-21: two admissions made mid-turn were in no line of it).
+// The log is the record; write to it when the mistake is corrected. No dependencies.
 //
 // Usage: node ~/.claude/scripts/mistakes.mjs log "<assumed>" "<actual>" "<how it was found>"
 //        node ~/.claude/scripts/mistakes.mjs show [session id]
@@ -19,7 +21,7 @@ const one = (s, n = 220) => { const t = String(s).replace(/\s+/g, ' ').trim(); r
 
 // Claude saying it was wrong. Narrow on purpose: a bare "actually" or "wrong" matches ordinary prose.
 // "correction:" sits outside the final \b, which would need a word character right after the colon.
-const ADMITS = /\b(?:(?:I was wrong|that was wrong|I (?:mis(?!s\b)\w+|overstated|missed|had (?:it|that|the \w+) (?:backwards|wrong))|my (?:mistake|error)|was my mistake|I should have|turned out to be wrong)\b|correction:)/i;
+const ADMITS = /\b(?:(?:I was wrong|that was wrong|I (?:mis(?!s\b)\w+|overstated|missed|had (?:it|that|the \w+) (?:backwards|wrong))|my (?:mistake|error)|was my mistake|I should have|turned out to be wrong|I (?:\w+ )?made (?:an?|one|two|another) (?:\w+ )?(?:mistake|error)s?|correction to (?:what I|my))\b|correction:)/i;
 const EDITS = { Edit: 'file_path', Write: 'file_path', MultiEdit: 'file_path', NotebookEdit: 'notebook_path' };
 // One file, however the path was spelled: slashes always, case where the file system ignores it.
 const fold = process.platform === 'win32' || process.platform === 'darwin' ? (p) => p.replaceAll('\\', '/').toLowerCase() : (p) => p.replaceAll('\\', '/');
@@ -34,7 +36,7 @@ function alike(a, b) {
 
 export function scan(text) {
   const out = { compactions: 0, unreadable: 0, stopped: [], failed: [], reruns: [], reedits: [], admitted: [], said: [] };
-  const calls = new Map(), edits = new Map();
+  const calls = new Map(), edits = new Map(), asked = new Set();
   const recent = [];
   text.split('\n').forEach((raw, i) => {
     if (!raw.trim()) return;
@@ -54,6 +56,7 @@ export function scan(text) {
         const gist = one(input.command ?? input.file_path ?? input.notebook_path ?? JSON.stringify(input), 160);
         calls.set(b.id, `${name}: ${gist}`);
         if (name === 'TaskStop') out.stopped.push({ line, text: gist });
+        if (name === 'AskUserQuestion') asked.add(b.id);
         if (EDITS[name] && input[EDITS[name]]) {
           const key = fold(String(input[EDITS[name]]));
           const seen = edits.get(key) ?? { file: input[EDITS[name]], lines: [] };
@@ -70,6 +73,13 @@ export function scan(text) {
       } else if (d.type === 'user' && b.type === 'tool_result' && b.is_error) {
         const said = Array.isArray(b.content) ? b.content.map((c) => c.text ?? '').join(' ') : b.content;
         out.failed.push({ line, text: `${calls.get(b.tool_use_id) ?? 'unknown call'} -> ${one(said, 160)}` });
+      } else if (d.type === 'user' && b.type === 'tool_result' && asked.has(b.tool_use_id)) {
+        // A question card's answers come back as a tool result: the user's words all the same, often a ruling. The
+        // answer goes first, since the question is long and the line is cut; an
+        // answer goes with no question when the harness kept only its text.
+        const answers = Object.entries(d.toolUseResult?.answers ?? {});
+        for (const [q, a] of answers) out.said.push({ line, text: one(`answered "${one(typeof a === 'string' ? a : JSON.stringify(a), 200)}" to: ${q}`, 300) });
+        if (!answers.length) out.said.push({ line, text: one(`answered: ${typeof b.content === 'string' ? b.content : JSON.stringify(b.content)}`, 300) });
       } else if (d.type === 'user' && b.type === 'text' && d.origin?.kind === 'human' && !/^\s*<system-reminder>/.test(b.text)) {
         // A reminder the harness puts in front of a typed message is not something the user said.
         out.said.push({ line, text: one(b.text, 300) });
@@ -119,7 +129,7 @@ function main([verb, ...args]) {
   const file = findTranscript(root, id);
   if (!file) return refuse(`no transcript for session ${id}; rework was NOT checked`);
   const s = scan(fs.readFileSync(file, 'utf8'));
-  console.log(`\nTRANSCRIPT ${file}\ncompactions so far: ${s.compactions}; unreadable lines: ${s.unreadable}. [n] is the line number.`);
+  console.log(`\nTRANSCRIPT ${file}\ncompactions so far: ${s.compactions}; unreadable lines: ${s.unreadable}. [n] is the line number.\nMessages written between tool calls can be missing from it, so a zero below is not proof.`);
   section('Claude said it was wrong', s.admitted);
   section('Tasks stopped', s.stopped);
   section('Failed calls', s.failed);
