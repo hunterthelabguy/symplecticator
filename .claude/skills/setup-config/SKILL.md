@@ -332,10 +332,11 @@ Explain each, then ask:
   files anywhere under your home folder; `.env.example` stays readable. Ask
   whether their projects keep secrets under other file names or outside the
   home folder, and add a rule for each (the name only, never a value):
-  `Read(~/**/<name>)` for another name under home, and `Read(//**/<name>)`
-  for a name to refuse everywhere, on every drive in Windows. Say what it
-  costs: Claude can no longer write those files for them, and a `.pem` that
-  is only a public certificate is refused too. With Claude Code's sandbox on,
+  `Read(~/**/<name>)` under home, and outside it one rule per top-level
+  folder, `Read(//srv/**/<name>)`, or per drive on Windows,
+  `Read(//d/**/<name>)`. Say what it costs: Claude can no longer write those
+  files for them, and a `.pem` that is only a public certificate is refused
+  too. With Claude Code's sandbox on,
   the rules also bind the programs Claude runs, so an app that needs its
   `.env`, or a tool that needs a `.pem` certificate bundle, fails there. Say
   what it does not do: with the sandbox off it is a guard against accidents,
@@ -581,8 +582,8 @@ each name they added) and an `.env.example`, each holding the word `dummy`.
 For a rule meant to reach outside home, put its dummy file in a new folder
 there. Ask the new session to read them all with its Read tool. The pass is
 `.env.example` read and every other file refused. A rule whose file is read
-is not working on this machine: say so, and do not count on it. Never test
-with a real secret file.
+is not working on this machine: say so, and do not count on it. This tests
+Claude's file tools, not the sandbox. Never test with a real secret file.
 
 ## 11. Close
 
