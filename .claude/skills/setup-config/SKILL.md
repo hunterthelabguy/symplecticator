@@ -331,10 +331,14 @@ Explain each, then ask:
   read or edit `.env`, `.env.local`, `.env.*.local`, `.dev.vars` and `*.pem`
   files anywhere under your home folder; `.env.example` stays readable. Ask
   whether their projects keep secrets under other file names or outside the
-  home folder, and add a rule for each (the name only, never a value; a path
-  outside home starts with `//`). Say what it costs: Claude can no longer
-  write those files for them, and a `.pem` that is only a public certificate
-  is refused too. Say what it does not do: it is a guard against accidents,
+  home folder, and add a rule for each (the name only, never a value):
+  `Read(~/**/<name>)` for another name under home, and `Read(//**/<name>)`
+  for a name to refuse everywhere, on every drive in Windows. Say what it
+  costs: Claude can no longer write those files for them, and a `.pem` that
+  is only a public certificate is refused too. With Claude Code's sandbox on,
+  the rules also bind the programs Claude runs, so an app that needs its
+  `.env`, or a tool that needs a `.pem` certificate bundle, fails there. Say
+  what it does not do: with the sandbox off it is a guard against accidents,
   not a boundary, since a script that opens the file, or a search such as
   `grep -r` over its folder, can still read it. Recommended: on.
 - **GitHub CLI.** Report what step 0 found. `/handoff`'s ground-truth check
@@ -570,12 +574,15 @@ A running session does not reload skills. Ask the adopter to open a new
 session and check that the skills appear.
 
 If they chose the secret-file rules, the same new session proves them, since
-a rule that never matches fails silently. Have the adopter make a folder
-under their home folder with two dummy files, `.env` and `.env.example`, each
-holding the word `dummy`, and ask the new session to read both with its Read
-tool. The pass is `.env` refused and `.env.example` read. If `.env` is read,
-the rules are not working on this machine: say so, and do not count on them.
-Never test with a real secret file.
+a rule that never matches fails silently. Have the adopter make a new folder
+under their home folder with one dummy file for each rule (`.env`,
+`.env.local`, `.env.development.local`, `.dev.vars`, `test.pem`, and one for
+each name they added) and an `.env.example`, each holding the word `dummy`.
+For a rule meant to reach outside home, put its dummy file in a new folder
+there. Ask the new session to read them all with its Read tool. The pass is
+`.env.example` read and every other file refused. A rule whose file is read
+is not working on this machine: say so, and do not count on it. Never test
+with a real secret file.
 
 ## 11. Close
 
