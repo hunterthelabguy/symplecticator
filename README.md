@@ -35,7 +35,8 @@ rewriting, without losing what the idea was for.
 5. **Simplify.** Fresh contexts trim the code against the spec's non-goals,
    one pass at a time, until a pass finds nothing (at most three). A pass
    that breaks a test is reverted whole. This uses Claude Code's own
-   `simplify` skill.
+   `simplify` skill. A change a user would see is then checked in the running
+   app, by the project's own app check or Claude Code's `/verify`.
 6. **Clearing review.** A subagent that wrote none of the code reviews the
    final commit, by name, and may use Claude Code's own `code-review` skill.
    Any later commit voids its clearance. It clears the work when it finds
@@ -124,6 +125,21 @@ restore from `~/.claude/setup-backups/`, using the list in
   Claude works alone on a showcase branch you mine later in a fresh
   session; to leave `/perturb`, start a new session.
 
+## Cloud sessions
+
+This config lives in `~/.claude` on your computer, and
+[cloud sessions do not read that folder](https://code.claude.com/docs/en/cloud-environments.md#what-carries-over-from-your-setup).
+Your charter, addendum, skills, commands, hooks and deny rules are all absent
+there, with no warning: no cost gate, no `/build`, no clearing review. What a
+cloud session does read is what the repository commits, its `CLAUDE.md` first
+of all.
+
+So keep `/build` and the clearing review on your computer. A small,
+well-specified task can go to the cloud if the repository's `CLAUDE.md` names
+its verify command and landing rule and CI runs the tests: have the session
+stop at a draft pull request, then run the clearing review locally on its
+head.
+
 ## What you get
 
 | Piece | What it does |
@@ -181,7 +197,8 @@ the SOP steps whether or not you adopted charter floor item 8:
   pull request stays a draft.
 - **The finish.** A simplify pass checks the code against the spec's
   non-goals and the slop list, to a fixed point (a fresh context each pass,
-  at most three; a pass that breaks the tests is reverted whole). Then a
+  at most three; a pass that breaks the tests is reverted whole). A change a
+  user would see is then checked in the running app. Then a
   final clearing review by a fresh context reads the last commit. The run
   ends with a resume block in the pull request's body and in its final
   message, cleared or not; once the review clears, a Stop hook will not let
@@ -278,6 +295,9 @@ own `CLAUDE.md` for these, and ask when one is missing:
 
 - **Verify:** the command that proves the repo is green, or the statement
   that none exists.
+- **App check** (optional): the skill or command that runs the app and drives
+  it, for changes a user would see. With none named, `/build` uses Claude
+  Code's `/verify`.
 - **Landing:** how work reaches main (pull request and green CI, direct for
   ruled docs, or something else) and the merge method.
 - **Living plan:** the file where the current plan and amendments live.

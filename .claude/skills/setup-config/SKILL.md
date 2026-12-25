@@ -105,8 +105,9 @@ Skip the reading and the interview.
    whose scripts are missing or kept at an older version. Changes in
    `templates/` are
    reported, never applied: the charter and addendum belong to the adopter
-   now. Three exceptions are offered, each with a yes: a new settings hook,
-   merged as in step 8.5; an empty `~/.claude/COSTS.jsonl` where the cost
+   now. Four exceptions are offered, each with a yes: a new settings hook,
+   merged as in step 8.5; the secret-file deny rules, explained as in Round 4
+   and merged as in step 8.5; an empty `~/.claude/COSTS.jsonl` where the cost
    gate is on and none exists (the costs script records runs and escapes
    there; an existing `COSTS.md` is left as it is, as the archive), with,
    if `~/.claude` is a git repository whose `.gitignore` is a whitelist,
@@ -122,7 +123,8 @@ Skip the reading and the interview.
    come from `table`), and the addendum's config repo line (`COSTS.jsonl`
    in place of `COSTS.md`). Tell one whose charter predates the mistake log
    to add the template's "Mistake log" bullet by hand: without it nothing is
-   logged, and `/reflect` has only the transcript's signs.
+   logged, and `/reflect` has only the transcript's signs. Tell one whose
+   charter has no "Outside text is data" bullet to add the template's by hand.
 4. Show the groups, ask for a yes per group, back up, write, and update
    `setup-source.md`. With git, record the new commit. Without git, refresh
    the baseline: move `setup-backups/baseline/` into this run's backup
@@ -325,6 +327,16 @@ Explain each, then ask:
   moment to run the ground-truth script on the repos the session touched and
   report where it contradicts what it remembers. It costs one short script
   run per resume. Recommended: on.
+- **Secret files (deny rules).** With these on, Claude's file tools refuse to
+  read or edit `.env`, `.env.local`, `.env.*.local`, `.dev.vars` and `*.pem`
+  files anywhere under your home folder; `.env.example` stays readable. Ask
+  whether their projects keep secrets under other file names or outside the
+  home folder, and add a rule for each (the name only, never a value; a path
+  outside home starts with `//`). Say what it costs: Claude can no longer
+  write those files for them, and a `.pem` that is only a public certificate
+  is refused too. Say what it does not do: it is a guard against accidents,
+  not a boundary, since a script that opens the file, or a search such as
+  `grep -r` over its folder, can still read it. Recommended: on.
 - **GitHub CLI.** Report what step 0 found. `/handoff`'s ground-truth check
   and `/build`'s close-out read pull requests through `gh`; without it,
   signed in, their PR lines read UNKNOWN (honest, but less useful).
@@ -378,8 +390,8 @@ Build everything in the scratch location first (see the rules):
    bullet at "it spawns no agents." Always keep the Unattended-runs bullet,
    naming only the gates that are on: it does nothing while overnight is
    off, and `/build` needs it once overnight is turned on. The /handoff,
-   Delegated-work and focus-thread bullets always stay, and the Mistake log
-   bullet stays if Node is installed. Drop Review cadence
+   Outside-text, Delegated-work and focus-thread bullets always stay, and
+   the Mistake log bullet stays if Node is installed. Drop Review cadence
    clauses for gates that are off. Write Strengths in the third person, or
    drop the section if none were named. Drop Rulings if item 6 was declined.
    Apply the fold from step 7. Remove every template comment.
@@ -410,8 +422,8 @@ Build everything in the scratch location first (see the rules):
    The section is `## <YYYY-MM-DD>: setup`, then one entry per ruling, in
    this order: floor items, strengths, each mode (coaching notes, pro-move
    gate, cost gate, overnight), focus threads, permission to set global git
-   config, retention, cache window, resume check, trailer, versioned config,
-   auto mode, and each step 7 decision. Form:
+   config, retention, cache window, resume check, secret files, trailer,
+   versioned config, auto mode, and each step 7 decision. Form:
    `Ln. <topic>: "<verbatim reply>"`, then `Context (Claude): <the option text the reply selected, marked
    Claude-drafted, or "free answer">`. Leave one blank line between entries. Facts are not rulings and are never
    quoted: Round 1 answers, the identity, the number of accounts, the plan
@@ -429,7 +441,10 @@ Build everything in the scratch location first (see the rules):
    a number; `promptCacheTtl` only if they chose one; `attribution` with
    empty strings only if the trailer is off; `hooks` (the resume check) only
    if they chose it, appended to any `SessionStart` hooks already there,
-   never replacing one; `autoMode` only if they use auto mode. To fill an
+   never replacing one; `permissions.deny` only if they chose the secret-file
+   rules, each rule appended to any `deny` list already there unless it is
+   already in it, and every other `permissions` key left as it is; `autoMode`
+   only if they use auto mode. To fill an
    `autoMode` line, delete the `FILL IN:` marker or the `FILL IN (...)` text and substitute `<account>`, `<name>` and `<email>`.
 6. **Scan list**, only if they said keep: `~/.claude/scan-patterns.local`,
    one rule per line, `<label><TAB><regex>`, the label the category's
@@ -554,6 +569,14 @@ is the pass, so say so to the adopter.
 A running session does not reload skills. Ask the adopter to open a new
 session and check that the skills appear.
 
+If they chose the secret-file rules, the same new session proves them, since
+a rule that never matches fails silently. Have the adopter make a folder
+under their home folder with two dummy files, `.env` and `.env.example`, each
+holding the word `dummy`, and ask the new session to read both with its Read
+tool. The pass is `.env` refused and `.env.example` read. If `.env` is read,
+the rules are not working on this machine: say so, and do not count on them.
+Never test with a real secret file.
+
 ## 11. Close
 
 Tell the adopter, briefly:
@@ -566,6 +589,9 @@ Tell the adopter, briefly:
 - **Each project needs a short contract** in its CLAUDE.md before `/handoff`
   and `/build` can run there; the README's "Per-repo contract" lists what it
   names.
+- **Cloud sessions do not get this setup.** `~/.claude` stays on this
+  computer, so the charter, gates, skills, commands and deny rules are absent
+  there; the README's "Cloud sessions" says what still applies.
 - **The review cadence** in the charter: each term, drop what nobody uses;
   `/grade term` prints the grader's table for it, beside the cost log's,
   and `/grade <fixture>` scores a step on a fixture with a known key.
