@@ -24,7 +24,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
-export class SurveyError extends Error {}
+class SurveyError extends Error {}
 const refuse = (m) => { throw new SurveyError(m); };
 
 // ==== files
@@ -81,7 +81,7 @@ const FINDING = ['kind', 'title', 'where', 'repro', 'observed', 'expected', 'sev
 const isFinding = (f) => FINDING.every((k) => text(f?.[k])) && Object.keys(f).length === FINDING.length && ['bug', 'idea'].includes(f.kind) && ['low', 'medium', 'high'].includes(f.severity);
 
 const ORDERS = ['repo', 'topic', 'ref', 'hide', 'watch', 'settled', 'probeType'];
-export function checkOrders(o) {
+function checkOrders(o) {
   for (const k of Object.keys(o)) if (!ORDERS.includes(k)) refuse(`orders.${k} is none of ${ORDERS.join(', ')}`);
   if (!text(o.repo)) refuse('orders.repo: the repository folder');
   if (!text(o.topic) || !/^[a-z0-9-]+$/.test(o.topic)) refuse('orders.topic: lower-case letters, digits and hyphens');
@@ -91,7 +91,7 @@ export function checkOrders(o) {
   if (o.probeType !== undefined && !text(o.probeType)) refuse('orders.probeType: an agent type, or leave it out');
 }
 
-export function checkWave(w, { hide = [], watch = [] } = {}) {
+function checkWave(w, { hide, watch = [] }) {
   if (!Array.isArray(w.missions) || !w.missions.length) refuse('wave.missions: at least one');
   const ids = new Set(), pairs = new Set();
   for (const m of w.missions) {
@@ -506,9 +506,9 @@ function hook() {
 // ==== main
 
 const VERBS = { open, snapshot, wave, script, save, status, leaks, cover, index, hook };
-export function main([verb, ...args]) {
+function main([verb, ...args]) {
   try {
-    if (!Object.hasOwn(VERBS, verb ?? '')) refuse(`use one of ${Object.keys(VERBS).join(', ')}`);
+    if (!Object.hasOwn(VERBS, verb)) refuse(`use one of ${Object.keys(VERBS).join(', ')}`);
     return VERBS[verb](...args) ?? 0;
   } catch (e) {
     if (!(e instanceof SurveyError)) throw e;
