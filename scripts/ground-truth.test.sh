@@ -321,7 +321,13 @@ else
     {number:9, title:"t", headRefName:"b", isDraft:false, headRefOid:"'$H'", body:"## Review findings not fixed",
      statusCheckRollup:[]},
     {number:10, title:"t", headRefName:"b", isDraft:false, headRefOid:"'$H'",
-     body:"Summary.\r\n**Clearing review:** CLEARED at `abc1234`\r\nVerify: green.", statusCheckRollup:[]}
+     body:"Summary.\r\n**Clearing review:** CLEARED at `abc1234`\r\nVerify: green.", statusCheckRollup:[]},
+    {number:11, title:"t", headRefName:"b", isDraft:false, headRefOid:"'$H'",
+     body:"Review: a at abc1234\nReview: round 2, NOT CLEARED, 2 majors, at abc1234", statusCheckRollup:[]},
+    {number:12, title:"t", headRefName:"b", isDraft:false, headRefOid:"'$H'",
+     body:"Review: round 1, not cleared at abc1234\nReview: Notary, unskipped, at abc1234", statusCheckRollup:[]},
+    {number:13, title:"t", headRefName:"b", isDraft:false, headRefOid:"'$H'",
+     body:"Review: <reviewer> at abc1234", statusCheckRollup:[]}
   ] | '
   gh api rate_limit --jq "$fixtures$PR_JQ" >"$T/verdicts.txt" 2>&1
   sed 's/^/      | /' "$T/verdicts.txt"
@@ -338,6 +344,10 @@ else
   check "review with no colon: no Review line" has "$T/verdicts.txt" "#9 [b] no CI, no Review line: t"
   check "review: on a middle line of a CRLF body: unreadable" \
     has "$T/verdicts.txt" "#10 [b] no CI, Review line unreadable: t"
+  check "a last line that denies the clearance never reads as cleared" \
+    has "$T/verdicts.txt" "#11 [b] no CI, Review line unreadable: t"
+  check "only the last line's own words deny it, as whole words" has "$T/verdicts.txt" "#12 [b] no CI, cleared at head: t"
+  check "the template's placeholder is no review" has "$T/verdicts.txt" "#13 [b] no CI, Review line unreadable: t"
 fi
 
 # Showcase branches: with only one inside 14 days, no header; a local one past 14 days is listed with its age, once

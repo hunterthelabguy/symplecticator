@@ -412,8 +412,11 @@ it voids it.
    body holds one such line, the newest review's, and it goes last (a body
    rewritten whole carries no earlier round's line); a delta review names
    its scope before "at", as in `Review: delta review at <sha>`; and no
-   words follow the commit id. A line that does not fit is not read at
-   all, as if it were absent.
+   words follow the commit id. A line that does not fit is passed over;
+   with none that fits, the script prints `Review line unreadable`, which
+   is no clearance. It prints the same for a last line whose words before
+   "at" deny one ("not cleared"), so an uncleared round gets no `Review: `
+   line at all.
 5. Link the report in the draft PR, and put the resume block in its body:
    `/handoff` step 4 form, written from the ground-truth script's output at
    the head. Its task is for the next agent: run the ground truth, confirm
