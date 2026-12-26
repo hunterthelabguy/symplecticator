@@ -12,6 +12,9 @@
 //   script <run> <script>         write the last wave ordered over another such script, if the first is gone or refused
 //   save <run> <workflow id>      copy a finished workflow's result into the run
 //   status <run>                  orders against what was saved, and what to do next; exit 1 while anything is missing
+//   leaks <run>                   what each agent saw or opened that it should not have; exit 1 if anything
+//   cover <run>                   close a reported run: add its checks to the coverage map
+//   index                         rewrite the map's INDEX.md; a check is stale once its area has changed
 //   hook                          for a SessionStart hook: speaks only when this session has an open run
 // Exit: 0 done; 1 something is missing or was found; 2 refused, nothing changed.
 
@@ -30,7 +33,7 @@ const home = () => process.env.SURVEY_HOME ?? os.homedir();
 const root = () => process.env.CLAUDE_CONFIG_DIR ?? path.join(home(), '.claude');
 const today = () => process.env.SURVEY_TODAY ?? new Date().toLocaleDateString('sv');
 // A path as an editor or a shell writes it: ~/ or ~\, and Git Bash's /c/ on Windows.
-const expand = (p) => (/^~[\\/]/.test(p) ? path.join(home(), p.slice(2)) : process.platform === 'win32' ? p.replace(/^\/([A-Za-z])\//, '$1:/') : p);
+const expand = (p) => (/^~(?=[\\/]|$)/.test(p) ? path.join(home(), p.slice(1)) : process.platform === 'win32' ? p.replace(/^\/([A-Za-z])\//, '$1:/') : p);
 const posix = (p) => p.replaceAll('\\', '/');
 // A path inside the repository, as git spells it.
 const bare = (p) => posix(p).replace(/\/+$/, '');
@@ -325,6 +328,164 @@ function status(run) {
   return seen.includes(null) ? 1 : 0;
 }
 
+// ==== leaks
+
+// Material that names files and skills by the dozen, or the session's own folders: a hidden name in it says nothing.
+const LISTS = /listing|deferred_tools|mcp_instructions|prompt_snapshot|environment/;
+// An agent's own report. What it says there it did not open there.
+const REPORTS = ['StructuredOutput', 'SubagentHandback'];
+const leaves = (v) => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(leaves) : []);
+// ~, $HOME and %USERPROFILE% where a shell or a program would expand them: not in quotes or after a backslash,
+// which is how a search for the words "~/.claude" is written.
+const expandHome = (v) => v.replace(/(?<![\\'])(?:\$(?:\{home\}|home\b|env:userprofile\b)|%userprofile%)|(?<=^|[\s=:,;|&<>(]|\(["'])~(?=[\\/])/gi, () => home());
+
+// Claude Code's own notice that it saved this agent's long or background output, which tells the agent to read it.
+// Nothing looser: another agent's output, named by a listing or a trace, is not this one's. The length is bounded
+// so that a very long line stays quick to read.
+const SAVED = /(?:output is being written to|full output saved to|earlier output omitted; full output): ((?:[a-z]:)?\/[^\n"]{0,1000}?\/(?:tool-results|tasks)\/[\w-]+(?:\.[\w-]+)*)/g;
+
+// What one transcript shows: hidden files or watched phrases it was given or fetched; and the original checkout,
+// under any of the names in `repo`, the config folder or the session's saved outputs, a finished wave's among them,
+// in anything it opened. A phrase the agent wrote before anything gave it that phrase is its own discovery. Each
+// line quotes the call, since only a reader can tell a search for a path from a visit.
+export function leaksIn(transcript, { hide, watch = [], repo, snapshot, session }) {
+  const found = new Map(), wrote = new Set(), own = new Set();
+  const add = (what, how, quote = '') => { const k = `${what}: ${how}`; if (!found.has(k)) found.set(k, `${k}${quote && `: ${quote.trim().replace(/\s+/g, ' ').slice(0, 160)}`}`); };
+  const off = [repo, root(), `${session}/tasks`].flat().map((p) => flat(posix(p)));
+  const given = (how, value) => { for (const w of watch) if (!wrote.has(w) && says(value, w)) add(w, how); };
+  for (const line of transcript.split('\n')) {
+    let e;
+    try { e = JSON.parse(line); } catch { continue; }
+    if (e.type === 'attachment') {
+      const { type } = e.attachment ?? {}, value = leaves(e.attachment).join('\n');
+      given(`given in ${type}`, value);
+      if (!LISTS.test(type)) for (const h of hide) if (names(value, h)) add(h, `given in ${type}`);
+    }
+    const body = e.message?.content;
+    for (const b of typeof body === 'string' ? [{ type: 'text', text: body }] : body ?? []) {
+      if (e.type === 'assistant') {
+        for (const w of watch) if (says(leaves(b).join('\n'), w)) wrote.add(w);
+        if (b.type !== 'tool_use' || REPORTS.includes(b.name)) continue;
+        // A Grep's pattern is text to look for; a Glob's is a path.
+        const { command, pattern, ...rest } = b.input ?? {};
+        let said = flat(expandHome(leaves(command ?? [rest, b.name === 'Grep' ? '' : pattern]).join('\n')));
+        for (const f of own) said = said.replaceAll(f, '');
+        // Inside the snapshot a hidden name leads nowhere: the file is not there.
+        for (const p of names(said, snapshot) ? off : [...off, ...hide]) if (names(`${said}/`, p)) add(p, `${b.name} call`, leaves(b.input).join(' '));
+      } else if (e.type === 'user' && b.type === 'text') {
+        // The harness relays the owner's last typed message to every agent as a plain message.
+        given('a message it was sent', b.text);
+        for (const h of hide) if (names(b.text, h)) add(h, 'a message it was sent');
+      } else if (b.type === 'tool_result') {
+        const value = leaves(b.content).join('\n');
+        given('in a tool result', value);
+        // A path that starts a line is a search's or a listing's; elsewhere it is some file's mention of it.
+        for (const p of [...hide, ...off]) {
+          const at = new RegExp(`^[ \\t]*(?:(?:[a-z]:)?[\\w.@~+/-]*/)?${literal(p)}(?:/[^\\n:]*)?(?::|[ \\t]*$)`, 'm').exec(flat(value))?.[0];
+          if (at && /[./]/.test(at)) add(p, 'listed in a tool result', at);
+        }
+        for (const m of flat(value).matchAll(SAVED)) own.add(m[1]);
+      }
+    }
+  }
+  return [...found.values()];
+}
+
+function leaks(run) {
+  const o = ordersOf(run);
+  const saved = o.waves.flatMap((_, i) => (fs.existsSync(waveFile(run, i + 1)) ? [readJson(waveFile(run, i + 1))] : []));
+  if (!saved.length) refuse('no saved wave to check');
+  // Every transcript counts: a retry leaves a second one, and a resumed workflow may start a new folder.
+  const all = agents(o);
+  let bad = 0;
+  for (const a of all) {
+    // A skeptic is handed claims and settled decisions, so for it only the watched places count.
+    const found = leaksIn(a.transcript, { ...o, repo: [o.repo, real(o.repo)], ...(a.label.startsWith('probe:') ? {} : { hide: [], watch: [] }) });
+    if (found.length) { bad++; console.log(`${a.label} (${a.id}): saw or opened what it should not have`); for (const x of found) console.log(`  ${x}`); }
+  }
+  const missed = (label) => { bad++; console.log(`${label}: no transcript, so NOT checked`); };
+  saved.forEach(({ workflow, result }, i) => {
+    // One that came back empty may never have started; status names it as a gap.
+    const probes = result.missions.filter((m) => m.result).map((m) => `probe:${m.id}`);
+    for (const p of probes) if (!all.some((a) => a.label === p)) missed(p);
+    // Each wave has a skeptic 1, so one counts only in a folder that is this wave's.
+    const folders = [workflow, ...all.filter((a) => probes.includes(a.label)).map((a) => a.id)];
+    for (const n of heard(result)) if (!all.some((a) => a.label === `skeptic:${n}` && folders.includes(a.id))) missed(`skeptic:${n} of wave ${i + 1}`);
+  });
+  console.log(`${all.length} transcript(s) read`);
+  note(run, `leaks: ${bad} agent(s) flagged or unchecked, ${all.length} read`);
+  return bad ? 1 : 0;
+}
+
+// ==== coverage
+
+const mapDir = () => path.join(root(), 'coverage');
+// A repository's one name on the map: the home folder is ~, which keeps the login name out, and on Windows, where
+// it means nothing, case is dropped.
+function tilde(p) {
+  const [at, base] = [p, path.resolve(home())].map((x) => (process.platform === 'win32' ? posix(x).toLowerCase() : x));
+  return at === base || at.startsWith(`${base}/`) ? `~${at.slice(base.length)}` : at;
+}
+
+function cover(run) {
+  const o = ordersOf(run);
+  if (!isOpen(run)) refuse('this run is already closed');
+  if (!o.waves.length || look(run, o).includes(null)) refuse('a wave is missing; see status');
+  if (!fs.existsSync(path.join(run, 'REPORT.md'))) refuse('write REPORT.md first');
+  const repo = tilde(o.repo);
+  const lines = o.waves.flatMap((w, i) => {
+    const got = new Map(readJson(waveFile(run, i + 1)).result.missions.map((m) => [m.id, m.result]));
+    // A probe that came back empty checked nothing that anybody knows of.
+    return w.missions.filter((m) => got.get(m.id)).map((m) => {
+      const r = got.get(m.id);
+      return { date: today(), repo, area: m.area, method: m.method, commit: o.commit, result: r.unfinished ? 'unfinished' : r.findings.length || 'clean', run: path.basename(run) };
+    });
+  });
+  maps(); // refuses a damaged map before anything is added
+  fs.mkdirSync(mapDir(), { recursive: true });
+  const map = path.join(mapDir(), `${path.basename(repo)}.jsonl`);
+  // An editor may have left the last line without its line break.
+  const start = fs.existsSync(map) && !fs.readFileSync(map, 'utf8').endsWith('\n') ? '\n' : '';
+  fs.appendFileSync(map, start + lines.map((l) => `${JSON.stringify(l)}\n`).join(''));
+  fs.rmSync(path.join(run, 'open'));
+  note(run, `closed: ${lines.length} checks added to the map`);
+  return index();
+}
+
+// Every map, one entry per repository: two in folders of the same name share a file.
+function maps() {
+  const dir = mapDir();
+  return list(dir).filter((f) => f.endsWith('.jsonl')).sort().flatMap((f) => {
+    const lines = fs.readFileSync(path.join(dir, f), 'utf8').split('\n').filter((l) => l.trim()).map((l) => {
+      let check;
+      try { check = JSON.parse(l); } catch { /* refused below */ }
+      return texts(check?.area) && text(check.method) && text(check.commit) && text(check.repo) ? check : refuse(`${f} holds a line that is not a check`);
+    });
+    return [...new Set(lines.map((l) => l.repo))].map((repo) => [`${f.slice(0, -6)} (${repo})`, lines.filter((l) => l.repo === repo)]);
+  });
+}
+
+function index() {
+  const dir = mapDir(), all = maps();
+  const every = new Set(all.flatMap(([, ls]) => ls.map((l) => l.method)));
+  const out = ['# Coverage map', '', 'Generated by `survey.mjs index`; edits are lost. "Checked" means checked this way', 'at this commit, never that the area is safe. Staleness is against each checkout\'s HEAD.', ''];
+  for (const [name, ls] of all) {
+    const last = new Map(ls.map((l) => [`${[...l.area].sort().join()}|${l.method}`, l]));
+    const state = (l) => {
+      try { return git(expand(l.repo), 'diff', '--name-only', l.commit, 'HEAD', '--', ...l.area) ? 'stale' : 'current'; } catch { return 'unknown'; }
+    };
+    const rows = [...last.values()].map((l) => [state(l), l]);
+    const n = (k) => rows.filter(([s]) => s === k).length;
+    out.push(`## ${name}`, '', `Last survey ${ls.at(-1).date}. ${rows.length} checks: ${n('current')} current, ${n('stale')} stale, ${n('unknown')} unknown.`, '');
+    for (const [s, l] of rows) out.push(`- ${s}: ${l.area.join(', ')}; ${l.method}; ${l.result} at ${l.commit.slice(0, 9)}`);
+    const never = [...every].filter((m) => !ls.some((l) => l.method === m));
+    out.push('', `Used elsewhere, never here: ${never.join('; ') || 'nothing'}.`, '');
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'INDEX.md'), out.join('\n'));
+  console.log(posix(path.join(dir, 'INDEX.md')));
+}
+
 // ==== after a compaction
 
 function openRuns() {
@@ -344,7 +505,7 @@ function hook() {
 
 // ==== main
 
-const VERBS = { open, snapshot, wave, script, save, status, hook };
+const VERBS = { open, snapshot, wave, script, save, status, leaks, cover, index, hook };
 export function main([verb, ...args]) {
   try {
     if (!Object.hasOwn(VERBS, verb ?? '')) refuse(`use one of ${Object.keys(VERBS).join(', ')}`);

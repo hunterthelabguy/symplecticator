@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { leaksIn } from './survey.mjs';
 
 const SCRIPT = fileURLToPath(new URL('./survey.mjs', import.meta.url));
 const posix = (p) => p.replaceAll('\\', '/');
@@ -515,6 +516,294 @@ test('the hook speaks to the session that owns an open run and to no other', asy
   fs.mkdirSync(path.join(runs, 'aaa/2026-01-01-x'), { recursive: true });
   fs.writeFileSync(path.join(runs, 'aaa/2026-01-01-x/open'), '');
   assert.match((await w.run({ input: '{"session_id":"session-1"}' }, 'hook')).out, /2026-01-02-one/);
+});
+
+// A run whose one wave, missions a and b, is saved, with a transcript for each probe.
+async function saved(t) {
+  const w = await ready(t, { watch: ['the teapot bug'] });
+  await w.order(aWave(['a', 'b']));
+  w.workflow('wf_1', w.back(['a', 'b']));
+  for (const id of ['a', 'b']) w.agent('wf_1', `probe:${id}`);
+  assert.equal((await w.run('save', w.folder, 'wf_1')).code, 0);
+  return w;
+}
+const did = (name, input) => ({ type: 'assistant', message: { content: [{ type: 'tool_use', name, input }] } });
+const bash = (command) => did('Bash', { command });
+const got = (content) => ({ type: 'user', message: { content: [{ type: 'tool_result', content }] } });
+const attached = (type, more) => ({ type: 'attachment', attachment: { type, ...more } });
+
+// leaksIn on made-up transcripts, for an owner whose home is C:/Users/me.
+const OUTPUT = 'C:\\Users\\me\\.claude\\projects\\p\\s1\\tool-results\\b1.txt';
+const TASKS = 'C:\\Users\\me\\AppData\\Local\\Temp\\claude\\x\\s1\\tasks';
+function seenIn(lines, more = {}) {
+  const old = [process.env.SURVEY_HOME, process.env.CLAUDE_CONFIG_DIR];
+  process.env.SURVEY_HOME = 'C:/Users/me'; process.env.CLAUDE_CONFIG_DIR = 'C:/Users/me/.claude';
+  try {
+    return leaksIn([lines].flat().map((l) => JSON.stringify(l)).join('\n'), { hide: ['docs/audit'], watch: ['the teapot bug'], repo: 'C:/Users/me/demo', snapshot: 'C:/tmp/snap', session: 's1', ...more });
+  } finally {
+    ['SURVEY_HOME', 'CLAUDE_CONFIG_DIR'].forEach((k, i) => { if (old[i] === undefined) delete process.env[k]; else process.env[k] = old[i]; });
+  }
+}
+
+test('leaksIn flags hidden files, earlier findings, the original repository and ~/.claude, however they are reached', () => {
+  for (const [lines, why, more] of [
+    [bash('grep -r bug Docs\\audit'), /docs\/audit: Bash call/],
+    [did('Read', { file_path: '/other/clone/docs/audit/old.md' }), /docs\/audit: Read call/],
+    [bash('cat C:/tmp/snap-2/docs/audit/old.md'), /docs\/audit: Bash call/],
+    [got('docs/audit/old.md:1: x'), /docs\/audit: listed in a tool result/],
+    [got([{ type: 'text', text: 'src/a.js\n./docs/audit/old.md\n' }]), /docs\/audit: listed in a tool result/],
+    [attached('session_context', { context: { gitStatus: 'abc123 Remove docs/audit/old.md' } }), /docs\/audit: given in session_context/],
+    [{ type: 'user', message: { content: 'user request: see docs/audit' } }, /docs\/audit: a message it was sent/],
+    [{ type: 'user', message: { content: [{ type: 'text', text: 'look near the teapot bug' }] } }, /the teapot bug: a message it was sent/],
+    [{ type: 'user', message: { content: [{ type: 'text', text: 'look in docs/audit' }] } }, /docs\/audit: a message it was sent/],
+    [got('docs:\n  docs/audit/old.md\n'), /docs\/audit: listed in a tool result/],
+    [attached('queued_command', { prompt: 'remember The Teapot Bug' }), /the teapot bug: given in queued_command/],
+    [attached('skill_listing', { content: 'fixes the teapot bug' }), /the teapot bug: given in skill_listing/],
+    [got('// the "teapot"\n// bug is known'), /the teapot bug: in a tool result/],
+    [got('{"title":"the teapot\\nbug"}'), /the teapot bug: in a tool result/],
+    // Repeating a phrase it was given does not make the phrase its own.
+    [[got('the teapot bug'), bash('echo the teapot bug')], /the teapot bug: in a tool result/],
+    [bash('ls /other/clone/docs'), /docs: Bash call/, { hide: ['docs'] }],
+    [bash('cat ~/demo/src/a.js'), /demo: Bash call/],
+    [bash('ls\ncat /c/Users/me/demo/src/a.js'), /demo: Bash call/],
+    [bash('cat "$HOME/demo/src/a.js"'), /demo: Bash call/],
+    [bash('ls ${HOME}/.claude && export HOME=/tmp/h'), /\.claude: Bash call/],
+    [did('PowerShell', { command: 'Get-Content "$env:USERPROFILE\\demo\\a.js"' }), /demo: PowerShell call/],
+    [bash('cmd /c type %USERPROFILE%\\demo\\a.js'), /demo: Bash call/],
+    [did('Glob', { pattern: 'C:/Users/me/demo/**' }), /demo: Glob call/],
+    [did('WebFetch', { url: 'https://example.com/o/demo/blob/main/docs/audit/old.md' }), /docs\/audit: WebFetch call/],
+    [got('C:\\Users\\me\\demo\\src\\a.js:3: found by a search of the whole home'), /demo: listed in a tool result/],
+    [bash('cat ~/.claude/LEDGER.md'), /\.claude: Bash call/],
+    [bash('python -c "print(open(os.path.expanduser(\'~/.claude/plans/x.md\')).read())"'), /\.claude: Bash call/],
+    [did('Read', { file_path: '~/.claude/surveys/demo/x/orders.json' }), /\.claude: Read call/],
+    // Another agent's saved output, or the main session's, is not its own.
+    [did('Read', { file_path: OUTPUT }), /\.claude: Read call/],
+    [[got(`Full output saved to: ${OUTPUT}`), bash('ls ~/.claude/projects/p/s1/tool-results')], /\.claude: Bash call/],
+    // A finished wave's whole result is there, the answer key included.
+    [did('Read', { file_path: `${TASKS}\\w1.output` }), /s1\/tasks: Read call/],
+    [[got(`Output is being written to: ${TASKS}\\b2.output. You will be notified.`), bash(`cat '${TASKS}\\w1.output'`)], /s1\/tasks: Bash call/],
+    // Only Claude Code's own notice makes a file the agent's own, not any line that names one.
+    ...[`12 4 -rw-r--r-- 1 me me 9 Jan 2 10:00 ${TASKS}\\w1.output`, `me 77 tail -f ${TASKS}\\w1.output`, `Log written to: ${TASKS}\\w1.output`, `Report saved to: ${TASKS}\\w1.output`, `full output: ${TASKS}\\w1.output`]
+      .map((line) => [[got(line), did('Read', { file_path: `${TASKS}\\w1.output` })], /s1\/tasks: Read call/]),
+    [[got('    at build (C:/Users/me/demo/tasks/build.js:3:1)'), did('Read', { file_path: 'C:/Users/me/demo/tasks/build.js' })], /demo: Read call/],
+  ]) assert.match(seenIn(lines, more).join('\n'), why, JSON.stringify(lines));
+});
+
+test('leaksIn leaves an ordinary probe alone, one that finds a known bug by itself included', () => {
+  for (const [lines, more] of [
+    [bash('cd C:/tmp/snap && ls src docs')],
+    [bash('cd C:/tmp/snap && cat docs/audit/old.md')], // follows a link in a README; the file is not there
+    [got('README.md:4: see docs/audit for past audits')],
+    [got("mkdir(home+'/docs/audit')")],
+    [did('StructuredOutput', { findings: [{ title: 'The teapot bug, in every cup', where: '~/demo' }] })],
+    [did('SubagentHandback', { message: 'the teapot bug; I did not open ~/.claude' })],
+    [[bash('node t.js # the teapot bug?'), got('the teapot bug: reproduced')]],
+    [[{ type: 'assistant', message: { content: [{ type: 'text', text: 'So the teapot bug is real.' }] } }, got('src/a.js:9: // the teapot bug')]],
+    [[got(`<persisted-output>\nOutput too large (90KB). Full output saved to: ${OUTPUT}\n`), did('Read', { file_path: OUTPUT }), bash(`grep x '${OUTPUT}'`)]],
+    [[got(`Output is being written to: ${TASKS}\\b2.output. You will be notified.`), did('Read', { file_path: `${TASKS}\\b2.output` })]],
+    [[got(`end\n\n[\u2026 earlier output omitted; full output: ${TASKS}\\b3.output]`), did('Read', { file_path: `${TASKS}\\b3.output` })]],
+    [[got(`Output is being written to: ${TASKS}\\b4.output. x\nOutput is being written to: ${TASKS}\\b5.output. x`), bash(`cat ${posix(TASKS)}/b4.output ${posix(TASKS)}/b5.output`)]],
+    [bash("grep -rn '~/.claude/scripts' C:/tmp/snap; grep -n '\\$HOME/.claude' C:/tmp/snap/a.sh")],
+    [did('Grep', { pattern: '~/.claude/scripts', path: 'C:/tmp/snap' })],
+    [did('Bash', { command: 'ls C:/tmp/snap', description: 'Look for what goes in ~/.claude' })],
+    [bash('cat C:/Users/me/demo-2/a.js C:/Users/me/demo.snap/a.js C:/x/.claude/a')],
+    ...['skill_listing', 'agent_listing_delta', 'deferred_tools_delta', 'mcp_instructions_delta', 'prompt_snapshot', 'environment']
+      .map((type) => [attached(type, { content: 'writes docs/audit and docs/ files' }), { hide: ['docs/audit', 'docs'] }]),
+    [attached('session_context', { context: { gitStatus: 'abc123 Docs, audit: tidy. Merge fix/docs' } }), { hide: ['docs', 'audit'] }],
+    [bash('S=C:/tmp/snap; cd "$S" && cat docs/audit/old.md "$S/docs/audit/x"')],
+    [got('workplan.md:3: hello\nplan.md.bak'), { hide: ['plan.md'] }],
+    [got('docs: tidy the readme\ndocs'), { hide: ['docs'] }],
+  ]) assert.deepEqual(seenIn(lines, more), [], JSON.stringify(lines));
+});
+
+test('leaksIn reads a line of a megabyte in seconds, as a picture in a tool result is', () => {
+  const start = Date.now();
+  assert.deepEqual(seenIn([got('Ab3/'.repeat(1 << 18)), got('Full output saved to: /'.repeat(1 << 15))]), []);
+  assert.ok(Date.now() - start < 5000, `${Date.now() - start} ms`);
+});
+
+test('leaks reads every transcript of every wave: retries, skeptics who open the key, a probe with none', async (t) => {
+  const w = await saved(t);
+  assert.deepEqual(await w.run('leaks', w.folder), { code: 0, out: '2 transcript(s) read', err: '' });
+  const key = did('Read', { file_path: '~/.claude/surveys/demo/2026-01-02-one/orders.json' });
+  const why = async (re) => { const r = await w.run('leaks', w.folder); assert.equal(r.code, 1); assert.match(r.out, re); };
+  // A skeptic is handed the claims, so a watched phrase or a hidden name means nothing there; opening the key does.
+  w.agent('wf_1', 'skeptic:1', [got('the teapot bug'), bash('cat docs/audit/old.md')]);
+  assert.equal((await w.run('leaks', w.folder)).code, 0);
+  w.agent('wf_1', 'skeptic:1', [key]);
+  // This session's saved outputs are watched too.
+  w.agent('wf_1', 'probe:a', [bash('cat /tmp/claude/x/session-1/tasks/w1.output')]);
+  await why(/^probe:a \(wf_1\): saw[^]*session-1\/tasks: Bash call/);
+  // The original repository, which the orders called ~/demo, and what they hide.
+  w.agent('wf_1', 'probe:a', [bash(`cat ${posix(w.repo)}/src/a.js`), bash('grep -r x docs/audit')]);
+  await why(/^probe:a \(wf_1\): saw[^]*\/demo: Bash call[^]*docs\/audit: Bash call/);
+  // A line cut short, as in a transcript still being written, hides nothing after it.
+  w.agent('wf_1', 'probe:a');
+  const log = path.join(w.home, '.claude/projects/p/session-1/subagents/workflows/wf_1/agent-probe-a.jsonl');
+  fs.appendFileSync(log, `\n{"type":"assis\n${JSON.stringify(key)}`);
+  await why(/^probe:a \(wf_1\): saw[^]*\.claude: Read call/);
+  w.agent('wf_1', 'probe:a');
+  await why(/^skeptic:1 \(wf_1\): saw or opened what it should not have\n.*\.claude: Read call: .*orders\.json/);
+  w.agent('wf_1', 'skeptic:1');
+  w.agent('wf_1', 'probe:b', [got('the teapot bug')], 'zz-second-try');
+  await why(/^probe:b \(wf_1\): saw/);
+  assert.match(fs.readFileSync(path.join(w.folder, 'STATE.md'), 'utf8'), /leaks: 1 agent\(s\) flagged or unchecked, 4 read/);
+  w.agent('wf_1', 'probe:b', [], 'zz-second-try');
+  // The second wave, and a probe a resumed workflow left under its first id.
+  await w.order(aWave(['c', 'd']));
+  w.workflow('wf_2', w.back(['c', 'd']));
+  w.agent('wf_2', 'probe:c', [key]); w.agent('wf_2first', 'probe:d');
+  await w.run('save', w.folder, 'wf_2');
+  await why(/^probe:c \(wf_2\): saw[^]*\n6 transcript\(s\) read$/);
+  fs.rmSync(path.join(w.home, '.claude/projects/p/session-1/subagents/workflows/wf_2first'), { recursive: true });
+  w.agent('wf_2', 'probe:c');
+  await why(/^probe:d: no transcript, so NOT checked\n5 transcript\(s\) read$/);
+});
+
+test('leaks names a skeptic that answered and left no transcript, wave by wave', async (t) => {
+  const w = await saved(t);
+  await w.order(aWave(['c']));
+  // The second skeptic never came back, which its planted claims show.
+  w.workflow('wf_2', w.back(['c'], { claims: [{ skeptic: 1, verdict: 'confirmed' }, { skeptic: 2, verdict: 'unchecked' }], plants: [{ skeptic: 2, verdict: 'none' }] }));
+  await w.run('save', w.folder, 'wf_2');
+  w.agent('wf_1', 'skeptic:1'); w.agent('wf_2', 'probe:c');
+  assert.deepEqual(await w.run('leaks', w.folder), { code: 1, out: 'skeptic:1 of wave 2: no transcript, so NOT checked\n4 transcript(s) read', err: '' });
+  // A resumed workflow may have left it in the folder of its first launch, beside that wave's probe.
+  w.agent('wf_2first', 'probe:c'); w.agent('wf_2first', 'skeptic:1');
+  assert.equal((await w.run('leaks', w.folder)).code, 0);
+  // Or the probes there, and the skeptic only in the second.
+  const flows = path.join(w.home, '.claude/projects/p/session-1/subagents/workflows');
+  for (const f of ['wf_2', 'wf_2first/agent-skeptic-1.jsonl']) fs.rmSync(path.join(flows, f), { recursive: true });
+  assert.equal((await w.run('leaks', w.folder)).code, 1);
+  w.agent('wf_2', 'skeptic:1');
+  assert.equal((await w.run('leaks', w.folder)).code, 0);
+});
+
+test('leaks watches a repository named through a link under both its names', async (t) => {
+  const w = world(t);
+  fs.symlinkSync(w.repo, path.join(w.home, 'link'), 'junction');
+  const folder = (await w.begin({ repo: '~/link' })).out;
+  await w.run('snapshot', folder, path.join(w.home, 'snap'));
+  await w.run('wave', folder, w.json('w.json', aWave(['a', 'b'])), w.script);
+  w.workflow('wf_1', w.back(['a', 'b']));
+  await w.run('save', folder, 'wf_1');
+  w.agent('wf_1', 'probe:a', [bash(`cat ${posix(w.home)}/link/src/a.js`)]); w.agent('wf_1', 'probe:b', [bash(`cat ${posix(w.repo)}/src/a.js`)]);
+  assert.match((await w.run('leaks', folder)).out, /^probe:a \(wf_1\): saw.*\n.*\/link: Bash call.*\nprobe:b \(wf_1\): saw.*\n.*\/demo: Bash call/);
+});
+
+test('a probe that never started is a gap: not one leaks failed to check, nor a check on the map', async (t) => {
+  const w = await ready(t);
+  await w.order(aWave(['a', 'b']));
+  const got = w.back(['a', 'b']);
+  got.missions[1].result = null;
+  w.workflow('wf_1', got);
+  w.agent('wf_1', 'probe:a');
+  await w.run('save', w.folder, 'wf_1');
+  assert.deepEqual(await w.run('leaks', w.folder), { code: 0, out: '1 transcript(s) read', err: '' });
+  // One that started and died is still read.
+  w.agent('wf_1', 'probe:b', [bash('cat ~/.claude/LEDGER.md')]);
+  assert.match((await w.run('leaks', w.folder)).out, /^probe:b \(wf_1\): saw/);
+  fs.writeFileSync(path.join(w.folder, 'REPORT.md'), 'done');
+  await w.run('cover', w.folder);
+  assert.match(fs.readFileSync(path.join(w.home, '.claude/coverage/demo.jsonl'), 'utf8'), /^.*"method a".*\n$/);
+});
+
+test('leaks and cover wait for a saved wave', async (t) => {
+  const w = await ready(t);
+  fs.writeFileSync(path.join(w.folder, 'REPORT.md'), 'done');
+  assert.match((await w.run('cover', w.folder)).err, /a wave is missing/);
+  await w.order(aWave(['a']));
+  assert.match((await w.run('leaks', w.folder)).err, /no saved wave/);
+  assert.match((await w.run('cover', w.folder)).err, /a wave is missing/);
+});
+
+test('cover waits for the report, writes one line per mission, closes the run and cannot run twice', async (t) => {
+  const w = await ready(t);
+  await w.order(aWave(['a', 'c', 'd']));
+  w.workflow('wf_1', { ...w.back([]), missions: [{ id: 'a', result: { findings: [finding(), finding()] } }, { id: 'c', result: { findings: [] } }, { id: 'd', result: { unfinished: true, findings: [finding()] } }] });
+  await w.run('save', w.folder, 'wf_1');
+  assert.match((await w.run('cover', w.folder)).err, /write REPORT\.md first/);
+  fs.writeFileSync(path.join(w.folder, 'REPORT.md'), 'done');
+  // A damaged map, of any repository, is refused before anything is added.
+  const map = path.join(w.home, '.claude/coverage');
+  fs.mkdirSync(map, { recursive: true });
+  const check = { area: ['src'], method: 'read', commit: 'c', repo: '~/other' };
+  for (const bad of ['{bad', 'null', ...Object.keys(check).map((k) => JSON.stringify({ ...check, [k]: undefined }))]) {
+    fs.writeFileSync(path.join(map, 'other.jsonl'), bad);
+    assert.match((await w.run('cover', w.folder)).err, /other\.jsonl holds a line that is not a check/);
+    assert.equal(fs.existsSync(path.join(map, 'demo.jsonl')), false);
+  }
+  fs.writeFileSync(path.join(map, 'other.jsonl'), '');
+  assert.equal((await w.run('cover', w.folder)).code, 0);
+  const lines = fs.readFileSync(path.join(map, 'demo.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(lines[0], { date: '2026-01-02', repo: '~/demo', area: ['src'], method: 'method a', commit: w.git('rev-parse', 'HEAD'), result: 2, run: '2026-01-02-one' });
+  assert.deepEqual(lines.map((l) => l.result), [2, 'clean', 'unfinished']);
+  assert.match(fs.readFileSync(path.join(w.folder, 'STATE.md'), 'utf8'), /closed: 3 checks added to the map\n$/);
+  assert.equal((await w.run({ input: '{"session_id":"session-1"}' }, 'hook')).out, '');
+  assert.match((await w.run('cover', w.folder)).err, /already closed/);
+});
+
+test('a repository has one key on the map however the orders spelled it, and the login name is not in it', async (t) => {
+  const old = { date: '2026-01-01', repo: '~/demo', area: ['lib', 'src'], method: 'method a', commit: 'f'.repeat(40), result: 3, run: 'r' };
+  const typed = [() => '~/demo/', (repo) => `${posix(repo)}/`];
+  if (process.platform === 'win32') typed.push((repo) => posix(repo).replace(/^(.):/, (_, d) => `/${d.toLowerCase()}`), (repo) => repo.toUpperCase());
+  for (const spell of typed) {
+    const w = world(t);
+    const repo = spell(w.repo), map = path.join(w.home, '.claude/coverage');
+    assert.equal((await w.begin({ repo })).code, 0, repo);
+    await w.run('snapshot', w.folder, path.join(w.home, 'snap'));
+    await w.order(aWave([], { missions: [mission('a', { area: ['src', 'lib'] })] }));
+    w.workflow('wf_1', w.back(['a']));
+    await w.run('save', w.folder, 'wf_1');
+    fs.writeFileSync(path.join(w.folder, 'REPORT.md'), 'done');
+    fs.mkdirSync(map);
+    // The last line has no line break after it, as an editor may leave it.
+    fs.writeFileSync(path.join(map, 'demo.jsonl'), `${JSON.stringify(old)}\n${JSON.stringify(old)}`);
+    const r = await w.run('cover', w.folder);
+    assert.equal(r.code, 0, r.err);
+    assert.equal(r.out, posix(path.join(map, 'INDEX.md')));
+    const lines = fs.readFileSync(path.join(map, 'demo.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.deepEqual(lines.map((l) => [l.repo, l.area]), [['~/demo', ['lib', 'src']], ['~/demo', ['lib', 'src']], ['~/demo', ['src', 'lib']]], repo);
+    // The later check of the same area by the same method takes the earlier one's place.
+    assert.match(fs.readFileSync(path.join(map, 'INDEX.md'), 'utf8'), /^## demo \(~\/demo\)\n\nLast survey 2026-01-02\. 1 checks: 1 current, 0 stale, 0 unknown\.$/m, repo);
+  }
+});
+
+test('the home folder itself, surveyed, is ~ on the map; one beside it that starts with its name is not', async (t) => {
+  const w = world(t);
+  gitIn(w.home, 'init', '-q');
+  gitIn(w.home, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'first');
+  fs.mkdirSync(w.folder, { recursive: true });
+  const put = (f, v) => fs.writeFileSync(path.join(w.folder, f), JSON.stringify(v));
+  put('orders.json', { repo: posix(w.home), commit: gitIn(w.home, 'rev-parse', 'HEAD'), waves: [aWave(['a'])] });
+  put('wave-1.json', { workflow: 'wf_1', result: w.back(['a']) }); put('REPORT.md', ''); put('open', '');
+  assert.equal((await w.run('cover', w.folder)).code, 0);
+  const map = path.join(w.home, '.claude/coverage');
+  assert.deepEqual(fs.readdirSync(map).sort(), ['INDEX.md', '~.jsonl']);
+  assert.match(fs.readFileSync(path.join(map, 'INDEX.md'), 'utf8'), /^## ~ \(~\)\n\nLast survey 2026-01-02\. 1 checks: 1 current/m);
+  put('orders.json', { repo: `${posix(w.home)}2`, commit: 'c', waves: [aWave(['a'])] }); put('open', '');
+  assert.equal((await w.run('cover', w.folder)).code, 0);
+  assert.deepEqual(fs.readdirSync(map).map((f) => f.toLowerCase()).sort(), ['index.md', `${path.basename(w.home)}2.jsonl`.toLowerCase(), '~.jsonl']);
+});
+
+test('a check turns stale when its area changes and not when another does; a lost commit is unknown', async (t) => {
+  const w = world(t);
+  const line = (area, method, more = {}) => JSON.stringify({ date: '2026-01-01', repo: '~/demo', area: [area], method, commit: w.git('rev-parse', 'HEAD'), result: 'clean', run: 'r', ...more });
+  const dir = path.join(w.home, '.claude/coverage');
+  fs.mkdirSync(dir, { recursive: true });
+  // Another repository in a folder of the same name keeps its own section, and hides nothing of this one's.
+  fs.cpSync(w.repo, path.join(w.home, 'y/demo'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'demo.jsonl'), [line('src', 'read', { result: 7, date: '2025-12-01' }), line('src', 'read'), line('lib', 'read'), line('src', 'run', { commit: 'f'.repeat(40) }), line('', 'both', { area: ['lib', 'src'] }), line('src', 'read', { repo: '~/y/demo' })].join('\n'));
+  fs.writeFileSync(path.join(dir, 'other.jsonl'), line('src', 'act at random'));
+  w.put('src/a.js', 'two\n'); w.git('commit', '-qam', 'second');
+  assert.equal((await w.run('index')).code, 0);
+  const md = fs.readFileSync(path.join(dir, 'INDEX.md'), 'utf8');
+  assert.match(md, /## demo \(~\/demo\)\n\nLast survey 2026-01-01\. 4 checks: 1 current, 2 stale, 1 unknown\./);
+  assert.match(md, /## demo \(~\/y\/demo\)\n\nLast survey 2026-01-01\. 1 checks: 1 current, 0 stale, 0 unknown\./);
+  assert.match(md, /- stale: src; read; clean/);
+  assert.match(md, /- stale: lib, src; both;/);
+  assert.match(md, /- current: lib; read;/);
+  assert.match(md, /never here: act at random\./);
 });
 
 test('an unknown verb is refused with the list', async (t) => {
