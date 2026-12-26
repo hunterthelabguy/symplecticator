@@ -423,14 +423,14 @@ export function similar(file, step, { model, repo } = {}) {
 }
 
 // The blockers and majors clearing reviews found after a pull request's first clearing round: each is one an
-// earlier round read past, or one a fix round made. A run's round is its round key, else its place among the
-// clearing runs of its repo and pull request (or plan), in the log's order whatever the range, where a corrected
-// record keeps the place of the one it replaces. A run that has none of the three counts as a first round, so the
-// figure can read low; without a round key, two runs of one commit are two rounds, so it can read high. No line
-// where no blocker or major was found.
+// earlier round read past, one a fix or later work made, or one still open and reported again. A run's round is
+// its own round key, else its place among the clearing runs of its repo and pull request (or plan), in the log's
+// order whatever the range, where a corrected record keeps the place of the one it replaces. A run that has none
+// of the three counts as a first round. So without round keys the figure can read low or high. No line where no
+// blocker or major was found.
 function laterRounds(log, inRange) {
   const lineOf = new Map();
-  for (const l of log.lines) lineOf.set(idOf(l), l.honoured ? lineOf.get(l.record.supersedes) : l.n);
+  for (const l of log.lines) if (!lineOf.has(idOf(l))) lineOf.set(idOf(l), l.honoured ? lineOf.get(l.record.supersedes) : l.n);
   const runs = liveRuns(log).sort((a, b) => lineOf.get(a.id) - lineOf.get(b.id));
   const seen = new Map();
   let all = 0;
@@ -452,8 +452,9 @@ function laterRounds(log, inRange) {
 // An escape counts on the step of the run it names, whatever that run's date and whether or not it was superseded.
 // Recall is field recall: the findings (every grade but nits) over those findings and the escapes, shown only when
 // a run of the step in range recorded its findings, and only once the log holds an escape at all: with none ever
-// logged it would read 1.00 for every step, which says nobody recorded a miss, not that there was none. It is a
-// ceiling: a miss the next round finds is no escape. The last line counts those, for the clearing review.
+// logged it would read 1.00 for each such step that found more than nits, which says nobody recorded a miss, not
+// that there was none. It is a ceiling: a miss the next round finds is no escape. The last line counts those, for
+// the clearing review.
 export function table(file, { since, until } = {}) {
   for (const [k, v] of [['since', since], ['until', until]]) if (v !== undefined && !isDate(v)) throw new CostsError(`table: --${k} takes an ISO date`);
   const log = readLog(file);

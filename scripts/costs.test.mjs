@@ -729,6 +729,8 @@ test('6.4: a corrected clearing record keeps the round of the record it replaces
   assert.equal(last(), '2 of 5', 'and so is a correction of the correction');
   write(dir, [{ ...first, tokens: -5 }, second, clear('0003', { major: 5 }, { supersedes: '2030-01-10-0001' })]);
   assert.equal(last(), '2 of 7', 'and so is a correction of a line that was no valid record');
+  write(dir, [first, second, first, clear('0003', { major: 5 }, { supersedes: '2030-01-10-0001' })]);
+  assert.equal(last(), '2 of 7', 'and so is a correction of a line pasted twice, which takes the first copy\'s place');
   write(dir, [first, second, voided({ id: '2030-01-10-0f01', date: '2030-01-10', supersedes: '2030-01-10-0001' })]);
   assert.equal(last(), '0 of 2', 'a voided round leaves its place to the next');
 });
