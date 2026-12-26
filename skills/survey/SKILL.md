@@ -92,6 +92,16 @@ from the snapshot and as plausible as a real one, and true ones when an
 earlier report has them. Check each false claim is false. A skeptic that gets
 one wrong, skips it or answers "unsure" costs its batch its trust.
 
+A plant reads like a probe's claim, or the spotter finds it by its look:
+
+- As long as a real claim, in its shape: line numbers in `where`, a command
+  in `repro`, and quoted output in `observed`, as the command would print
+  it. A false idea claims a missing check or feature that exists.
+- Spread over the wave's mission areas, not a few small files.
+- Bugs and ideas both, at low, medium and high severity.
+- Never a claim whose only evidence is that the file's own header or usage
+  text says the opposite: that is the first thing a reader checks.
+
 **Show the owner the list once**, numbered: area, method, and the assumption
 each attacks. They can strike or swap any. In the same message ask them to
 switch on the desktop app's keep-awake, since a sleeping computer stops the
