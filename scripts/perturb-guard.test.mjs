@@ -508,6 +508,9 @@ const unsetCfg = (k) => git(REPO, 'config', '--unset', k);
 test('git aliases refused: -c alias.*, --config-env, GIT_CONFIG_* and an alias set in config (c9)', () => {
   refused(bash('git -c alias.p=push p origin trunk'), 'alias');
   refused(bash('git -c Alias.ci=commit ci -m zanzibar'), 'alias');
+  // An included file may set an alias or a push refspec (clearing review of 4232cdd).
+  refused(bash('git -c include.path=inc push'), 'include.path');
+  refused(bash('git -c includeIf.gitdir:~/.path=inc zz origin trunk'), 'includeIf');
   refused(bash('git --config-env=alias.p=X p origin trunk'), 'config-env');
   refused(bash('GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p origin trunk'), 'GIT_CONFIG');
   setCfg('alias.ci', 'commit');
@@ -597,7 +600,14 @@ test('a command the guard does not model is refused when a word names protected 
     `git -C "${C}" restore settings.json`]) refused(bash(c), 'protected');
   mkdirSync(join(REPO, '.claude'), { recursive: true });
   writeFileSync(join(REPO, '.claude', 'settings.local.json'), '{}');
-  try { refused(bash('git clean -fdx'), 'protected'); } finally { rmSync(join(REPO, '.claude'), { recursive: true }); }
+  try {
+    refused(bash('git clean -fdx'), 'protected');
+    refused(bash('find . -name x -delete'), 'protected');
+    allowed(bash('git clean -n'));
+  } finally { rmSync(join(REPO, '.claude'), { recursive: true }); }
+  // A repo root holds its git dir, which find and rsync never use to move a push (clearing review of 4232cdd).
+  for (const c of ["find . -name '*.mjs' -exec grep -l foo {} +", "find . -type f -name '*.txt' -delete",
+    'rsync -a ./ ../backup/']) allowed(bash(c));
   // Readers, an interpreter's own script, and the same commands elsewhere pass.
   for (const c of ['cat ~/.claude/settings.json', 'ls ~/.claude', 'grep -r x ~/.claude', 'find ~/.claude -name "*.md"',
     'head -5 ~/.claude/CLAUDE.md', 'node ~/.claude/scripts/costs.mjs table', 'bash ~/.claude/scripts/commit-scan.sh .',

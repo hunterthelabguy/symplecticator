@@ -28,7 +28,8 @@
 // Paths compare in both their written and their real spelling (8.3 names, junctions and symlinks resolved); ~,
 // $HOME and $USERPROFILE expand.
 // It is a tripwire for accidents, not a sandbox. Out of scope, so let through:
-// - code run from a string: eval, bash -c and sh -c, node -e and other inline code, and scripts Claude writes;
+// - code run from a string: eval, bash -c and sh -c, node -e and other inline code, git submodule foreach, and
+//   scripts Claude writes;
 // - commands run by another: xargs git (and xargs with any writer), and gh api, which can merge or push;
 // - spellings bash expands that the parse reads literally: $'..' quoting and brace expansion ({main,});
 // - moves the guard does not follow: pushd, popd, a bare cd and cd -;
@@ -389,7 +390,8 @@ function gitArgs(w) {
 }
 
 // -c names that change where a push goes, add an alias or move the hooks: refused, since the guard reads none.
-const CFG_KEYS = /^(alias\..+|remote\..+\.(push|mirror)|push\.default|branch\..+\.merge|core\.hookspath)$/;
+// include.path and includeIf.*.path pull in a file that may set any of them.
+const CFG_KEYS = /^(alias\..+|remote\..+\.(push|mirror)|push\.default|branch\..+\.merge|core\.hookspath|include\..+|includeif\..+)$/;
 // A subcommand that config names as an alias and that is not one of git's own commands (git ignores an alias that
 // shadows one). The command list is asked for only when an alias answers.
 let gitCmds = null;
@@ -581,17 +583,25 @@ const READERS = new Set(['cat', 'head', 'tail', 'less', 'more', 'grep', 'egrep',
   'source', '.', 'for', 'case', 'select']);
 // Interpreters run their first plain word as a script; running a protected script reads it.
 const RUNNERS = new Set(['node', 'bash', 'sh', 'python', 'python3', 'py', 'perl', 'ruby', 'deno', 'bun']);
-// find with an action, and rsync, write into a folder they name, so a folder holding protected config refuses.
+// find with an action works through every file under a folder it names, so one holding an existing protected file
+// refuses (the git dir aside: find never moves a push); rsync writes into its last folder, which may not hold one.
 const FIND_ACTS = /^-(delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls)$/;
-function unmodelled([cmd, ...rest], hit) {
+function unmodelled([cmd, ...rest], seen, rules) {
   if (cmd === 'find' && !rest.some((a) => FIND_ACTS.test(a))) return;
-  const holds = cmd === 'find' || cmd === 'rsync';
+  const plain = rest.filter((a) => !a.startsWith('-'));
+  const found = cmd === 'find' && rules.filter((r) => !r.gitdir && r.paths.some((p) => existsSync(p)));
+  const hit = (check, t, rs = rules) => seen.some((c) => check(t, c, rs));
+  if (cmd === 'rsync') {
+    const t = plain[plain.length - 1];
+    if (t && hit(hasGlob(t) ? globHits : holdsProtected, t)) refuse(`rsync to ${t}`, 'it is or holds protected config under /perturb');
+    return;
+  }
   let skip = RUNNERS.has(cmd);
   for (const a of rest) {
     if (skip && !a.startsWith('-')) { skip = false; continue; }
     const eq = /^-{0,2}[A-Za-z][\w-]*=(.+)$/.exec(a);
     for (const t of eq ? [eq[1]] : a.startsWith('-') ? [] : [a]) {
-      if (hit(hasGlob(t) ? globHits : holds ? holdsProtected : isProtected, t)) refuse(`${cmd} ${t}`, 'it names protected config, and the guard does not model what that command writes');
+      if (hit(hasGlob(t) ? globHits : found ? holdsProtected : isProtected, t, found || rules)) refuse(`${cmd} ${t}`, 'it names protected config, and the guard does not model what that command writes');
     }
   }
 }
@@ -674,12 +684,12 @@ function bash(command, start) {
       }
       // git clean removes untracked and ignored files, settings.local.json among them; it never touches the git dir,
       // and a protected file that does not exist is not at risk.
-      if (sub === 'clean') {
+      if (sub === 'clean' && !args.some((a) => /^(-n|--dry-run)$/.test(a))) {
         const plain = rules.filter((r) => !r.gitdir && r.paths.some((p) => existsSync(p)));
         if (bases.some((c) => holdsProtected(c, c, plain))) refuse(`git clean in ${repo}`, 'it could remove protected config under /perturb');
       }
     } else if (cmd && !MODELLED.has(cmd) && !READERS.has(cmd)) {
-      unmodelled(w, anyHit);
+      unmodelled(w, [...seen], rules);
     }
     other = true;
   }
