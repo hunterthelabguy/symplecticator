@@ -25,10 +25,25 @@ Two things from this session can reach every probe, so:
   folder that is no git repository, if there is one, and never in `~/.claude`,
   the repository to survey, or a worktree or clone of it.
 - **The owner's typed messages.** The last one may be relayed as a request that
-  wins over the probe's own task. If this session has discussed findings, ask
-  the owner to start `/survey` in a new one. If their last message before a
-  launch says what they expect to find, or comments on the probe list, ask for
-  a plain "go" first.
+  wins over the probe's own task. If their last message before a launch says
+  what they expect to find, or comments on the probe list, ask for a plain
+  "go" first.
+
+If this session's folder is a git repository, or this session has discussed
+anything but this request, start the run in a new session for the owner:
+
+1. Make `~/survey-runs` if it is missing, and check that `git rev-parse`
+   finds no repository there.
+2. Start a fresh session in that folder, with no worktree, whose prompt is
+   only the `/survey` line with the owner's arguments as typed. If the tool
+   asks for background, give one sentence: it was started on the owner's
+   request to run `/survey` in a plain folder, and nothing else carries
+   over. Nothing about the repository, earlier findings or what to expect.
+   If the arguments say what the owner expects to find, ask them for a plain
+   line first.
+3. Tell the owner the cost question and the probe list wait for them there,
+   and stop. If no session can be started, ask the owner to open one in that
+   folder and type the line.
 
 Every agent is also told to use this session's scratchpad. Keep nothing there
 that names an earlier finding; `open` and `wave` move their files out of it.
