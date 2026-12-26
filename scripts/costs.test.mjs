@@ -717,6 +717,34 @@ test('6.4: the last line counts the blockers and majors clearing reviews found a
   assert.equal(last(), 'escapes with no linked run: 0', 'no line with no blocker or major');
 });
 
+test('6.4: a corrected clearing record keeps the round of the record it replaces', (t) => {
+  const dir = folder(t);
+  const clear = (n, findings, over = {}) => run(n, '2030-01-10', 100, { step: 'clearing-review', read: 'abc', findings, pr: 'PR 1', ...over });
+  const last = () => C.table(at(dir)).out.split('\n').at(-1).split(': ').at(-1);
+  const first = clear('0001', { major: 5 });
+  const second = clear('0002', { major: 2 });
+  write(dir, [first, second, clear('0003', { major: 5 }, { supersedes: '2030-01-10-0001' })]);
+  assert.equal(last(), '2 of 7', 'round 1 corrected after round 2 is still round 1');
+  write(dir, [first, second, clear('0003', { major: 4 }, { supersedes: '2030-01-10-0001' }), clear('0004', { major: 3 }, { supersedes: '2030-01-10-0003' })]);
+  assert.equal(last(), '2 of 5', 'and so is a correction of the correction');
+  write(dir, [{ ...first, tokens: -5 }, second, clear('0003', { major: 5 }, { supersedes: '2030-01-10-0001' })]);
+  assert.equal(last(), '2 of 7', 'and so is a correction of a line that was no valid record');
+  write(dir, [first, second, voided({ id: '2030-01-10-0f01', date: '2030-01-10', supersedes: '2030-01-10-0001' })]);
+  assert.equal(last(), '0 of 2', 'a voided round leaves its place to the next');
+});
+
+test('6.4: a clean first round is a round, and the pull request names the series before the plan does', (t) => {
+  const dir = folder(t);
+  const clear = (n, findings, over = {}) => run(n, '2030-01-10', 100, { step: 'clearing-review', read: 'abc', plan: 'P', ...findings && { findings }, ...over });
+  const last = () => C.table(at(dir)).out.split('\n').at(-1).split(': ').at(-1);
+  write(dir, [clear('0001', { major: 0 }, { pr: 'PR 1' }), clear('0002', { major: 2 }, { pr: 'PR 1' })]);
+  assert.equal(last(), '2 of 2', 'a first round that found nothing');
+  write(dir, [clear('0001', undefined, { pr: 'PR 1' }), clear('0002', { major: 2 }, { pr: 'PR 1' })]);
+  assert.equal(last(), '2 of 2', 'a first round that recorded no findings');
+  write(dir, [clear('0001', { major: 1 }, { pr: 'PR 1' }), clear('0002', { major: 2 }, { pr: 'PR 2' })]);
+  assert.equal(last(), '0 of 3', 'two pull requests of one plan are two series');
+});
+
 test('6.5: similar and table skip a line that is not a valid record and say so, unless a later line supersedes it', (t) => {
   const dir = folder(t);
   write(dir, [run('0001', '2030-01-01', 10), '{"kind":"run","id":"2030-01-01-0b', record({ id: '2030-01-01-0c0c', tokens: -5 }), run('0002', '2030-01-01', 30)]);

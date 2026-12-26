@@ -424,9 +424,14 @@ export function similar(file, step, { model, repo } = {}) {
 
 // The blockers and majors clearing reviews found after a pull request's first clearing round: each is one an
 // earlier round read past, or one a fix round made. A run's round is its round key, else its place among the
-// clearing runs of its repo and pull request (or plan), in the log's order whatever the range; a run that has none
-// of the three counts as a first round, so the figure is a floor. No line where no blocker or major was found.
-function laterRounds(runs, inRange) {
+// clearing runs of its repo and pull request (or plan), in the log's order whatever the range, where a corrected
+// record keeps the place of the one it replaces. A run that has none of the three counts as a first round, so the
+// figure can read low; without a round key, two runs of one commit are two rounds, so it can read high. No line
+// where no blocker or major was found.
+function laterRounds(log, inRange) {
+  const lineOf = new Map();
+  for (const l of log.lines) lineOf.set(idOf(l), l.honoured ? lineOf.get(l.record.supersedes) : l.n);
+  const runs = liveRuns(log).sort((a, b) => lineOf.get(a.id) - lineOf.get(b.id));
   const seen = new Map();
   let all = 0;
   let later = 0;
@@ -480,7 +485,7 @@ export function table(file, { since, until } = {}) {
     '',
     `total: ${runs.length} run${runs.length === 1 ? '' : 's'}, ${num(runs.reduce((sum, r) => sum + r.tokens, 0))} tokens, ${escapes.length} escape${escapes.length === 1 ? '' : 's'}`,
     `escapes with no linked run: ${escapes.filter((e) => !stepOf.has(e.run)).length}`,
-    ...laterRounds(liveRuns(log), inRange),
+    ...laterRounds(log, inRange),
   ].join('\n');
   return { out, skipped: skippedOf(log) };
 }
