@@ -33,7 +33,7 @@ const home = () => process.env.SURVEY_HOME ?? os.homedir();
 const root = () => process.env.CLAUDE_CONFIG_DIR ?? path.join(home(), '.claude');
 const today = () => process.env.SURVEY_TODAY ?? new Date().toLocaleDateString('sv');
 // A path as an editor or a shell writes it: ~/ or ~\, and Git Bash's /c/ on Windows.
-const expand = (p) => (/^~(?=[\\/]|$)/.test(p) ? path.join(home(), p.slice(1)) : process.platform === 'win32' ? p.replace(/^\/([A-Za-z])\//, '$1:/') : p);
+const expand = (p) => (/^~(?=[\\/]|$)/.test(p) ? path.join(home(), p.slice(2)) : process.platform === 'win32' ? p.replace(/^\/([A-Za-z])\//, '$1:/') : p);
 const posix = (p) => p.replaceAll('\\', '/');
 // A path inside the repository, as git spells it.
 const bare = (p) => posix(p).replace(/\/+$/, '');
