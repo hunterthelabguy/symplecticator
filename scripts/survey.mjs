@@ -60,7 +60,7 @@ const list = (dir) => { try { return fs.readdirSync(dir); } catch { return []; }
 
 // One spelling for a path however it was typed: slashes, case and Git Bash's /c/.
 const flat = (v) => v.replace(/\\+/g, '/').toLowerCase().replace(/(^|[^a-z0-9.~/])\/([a-z])\//g, '$1$2:/');
-const literal = (p) => flat(posix(p)).replace(/\/$/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const literal = (p) => flat(bare(p)).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // Whole names only: "plan.md" is not in "workplan.md", nor "docs/audit" in "docs/audits". A bare word such as
 // "docs" counts only before a slash: "docs/", not "the docs" or a branch called "fix/docs".
 function names(value, p) {
@@ -351,7 +351,7 @@ const SAVED = /(?:output is being written to|full output saved to|earlier output
 export function leaksIn(transcript, { hide, watch = [], repo, snapshot, session }) {
   const found = new Map(), wrote = new Set(), own = new Set();
   const add = (what, how, quote = '') => { const k = `${what}: ${how}`; if (!found.has(k)) found.set(k, `${k}${quote && `: ${quote.trim().replace(/\s+/g, ' ').slice(0, 160)}`}`); };
-  const off = [repo, root(), `${session}/tasks`].flat().map((p) => flat(posix(p)));
+  const off = [repo, root(), real(root()), `${session}/tasks`].flat().map((p) => flat(posix(p)));
   const given = (how, value) => { for (const w of watch) if (!wrote.has(w) && says(value, w)) add(w, how); };
   for (const line of transcript.split('\n')) {
     let e;

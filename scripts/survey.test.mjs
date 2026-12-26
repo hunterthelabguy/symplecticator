@@ -216,6 +216,9 @@ test('a snapshot goes outside the repository, also where a link leads into it or
     const r = await w.run('snapshot', path.join(w.home, '.claude/surveys/link/2026-01-02-one'), path.join(w.home, d));
     assert.match(r.err, /outside the repository and/, d);
   }
+  // The same through a link to a repository named by its own path, into a folder that is not there yet.
+  await w.begin();
+  assert.match((await w.run('snapshot', w.folder, path.join(w.home, 'link/new/snap'))).err, /outside the repository and/);
 });
 
 test('a hidden path that is not in the commit is refused, so a typo cannot leave a file in view', async (t) => {
@@ -246,7 +249,7 @@ test('--modules copies node_modules; a link into the repository leads into the s
 });
 
 test('a wave is refused when a probe could not do it or would learn what is hidden', async (t) => {
-  const w = await ready(t, { hide: ['lib', 'docs/audit'], watch: ['an older find', 'the teapot bug'] });
+  const w = await ready(t, { hide: ['lib', 'docs/audit//'], watch: ['an older find', 'the teapot bug'] });
   const plant = { truth: false, finding: finding() };
   const bad = [
     [{ missions: [mission('a'), mission('b', { task: 'Read docs/audit first.' })] }, /mission b names the hidden docs\/audit/],
@@ -535,9 +538,9 @@ const attached = (type, more) => ({ type: 'attachment', attachment: { type, ...m
 // leaksIn on made-up transcripts, for an owner whose home is C:/Users/me.
 const OUTPUT = 'C:\\Users\\me\\.claude\\projects\\p\\s1\\tool-results\\b1.txt';
 const TASKS = 'C:\\Users\\me\\AppData\\Local\\Temp\\claude\\x\\s1\\tasks';
-function seenIn(lines, more = {}) {
+function seenIn(lines, { config = 'C:/Users/me/.claude', ...more } = {}) {
   const old = [process.env.SURVEY_HOME, process.env.CLAUDE_CONFIG_DIR];
-  process.env.SURVEY_HOME = 'C:/Users/me'; process.env.CLAUDE_CONFIG_DIR = 'C:/Users/me/.claude';
+  process.env.SURVEY_HOME = 'C:/Users/me'; process.env.CLAUDE_CONFIG_DIR = config;
   try {
     return leaksIn([lines].flat().map((l) => JSON.stringify(l)).join('\n'), { hide: ['docs/audit'], watch: ['the teapot bug'], repo: 'C:/Users/me/demo', snapshot: 'C:/tmp/snap', session: 's1', ...more });
   } finally {
@@ -677,6 +680,13 @@ test('leaks names a skeptic that answered and left no transcript, wave by wave',
   assert.equal((await w.run('leaks', w.folder)).code, 1);
   w.agent('wf_2', 'skeptic:1');
   assert.equal((await w.run('leaks', w.folder)).code, 0);
+});
+
+test('leaks watches a config folder that is a link, as in a dotfiles repository, under both its names', (t) => {
+  const w = world(t);
+  const linked = path.join(w.home, 'linked');
+  fs.symlinkSync(path.join(w.home, '.claude'), linked, 'junction');
+  for (const d of [linked, path.join(w.home, '.claude')]) assert.equal(seenIn(bash(`cat ${posix(d)}/surveys/x/orders.json`), { config: linked }).length, 1, d);
 });
 
 test('leaks watches a repository named through a link under both its names', async (t) => {
