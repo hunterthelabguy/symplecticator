@@ -23,6 +23,11 @@
             "type": "command",
             "shell": "bash",
             "command": "echo 'Context was compacted or resumed. Before acting on anything remembered from earlier in this session, run bash ~/.claude/scripts/ground-truth.sh on the repos this session touched and report where it contradicts what you remember.'"
+          },
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "node ~/.claude/scripts/survey.mjs hook"
           }
         ]
       }

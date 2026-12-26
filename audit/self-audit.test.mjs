@@ -46,7 +46,7 @@ test('suites: one left out of the workflow, the setup check or the verify line; 
   expects(check, swap(SETUP, 'bash ~/.claude/scripts/commit-scan.test.sh', 'the scan suite'), 'step 10 does not name scripts/commit-scan.test.sh');
   expects(check, swap('CLAUDE.md', '`node --test audit/self-audit.test.mjs`', 'the audit suite'), 'the Verify bullet does not name audit/self-audit.test.mjs');
   expects(check, add('scripts/new.test.sh', 'true\n'), 'the Verify bullet does not name scripts/new.test.sh',
-    'the suites job does not name scripts/new.test.sh', 'step 10 does not name scripts/new.test.sh', 'README.md says ten suites; there are 11', 'CLAUDE.md says eleven suites; there are 12');
+    'the suites job does not name scripts/new.test.sh', 'step 10 does not name scripts/new.test.sh', 'README.md says twelve suites; there are 13', 'CLAUDE.md says 13 suites; there are 14');
   // A suite of the repository's own is not asked of setup, which runs on the adopter's machine.
   const own = problems(check, add('audit/new.test.mjs', ''));
   assert.ok(own.some((p) => p.includes('the suites job does not name audit/new.test.mjs')));
@@ -75,10 +75,11 @@ test('commands: a slash command that is no skill, command or built-in', () => {
   assert.deepEqual(problems('named slash commands exist', add('PRIMER.md', '\n`/compact`, `/build overnight`, `/tmp/x`, `/dev/null`\n')), []);
 });
 
-test('README table: a skill with no row, and a row for a skill that is gone', () => {
-  const check = 'the README table lists every skill and command';
+test('README table: a skill or agent type with no row, and a row for a skill that is gone', () => {
+  const check = 'the README table lists every skill, command and agent type';
   expects(check, add('skills/newskill/SKILL.md', '---\nname: newskill\n---\n'), 'no row for newskill');
-  expects(check, (tree) => tree.delete('skills/frames/SKILL.md'), 'names frames, which is no skill or command here');
+  expects(check, (tree) => tree.delete('skills/frames/SKILL.md'), 'names frames, which is no skill, command or agent type here');
+  expects(check, add('agents/scout.md', '---\nname: scout\n---\n'), 'no row for scout');
 });
 
 test('user-only: a user-only skill the addendum template does not list', () => {
@@ -110,7 +111,11 @@ test('licenses: a license the frontmatter points to and the folder lacks', () =>
 });
 
 test('names: a skill named otherwise than its folder', () => {
-  expects('skill names match their folders', swap('skills/frames/SKILL.md', 'name: frames', 'name: frame'), 'skills/frames/SKILL.md is named frame');
+  expects('skills are named as their folders, and agent types as their files', swap('skills/frames/SKILL.md', 'name: frames', 'name: frame'), 'skills/frames/SKILL.md is named frame');
+  // Its whole name, and in the frontmatter, where Claude Code reads it.
+  for (const name of ['probe', 'survey-probe2', 'my-survey-probe', 'probe\n---\nname: survey-probe']) {
+    expects('skills are named as their folders, and agent types as their files', swap('agents/survey-probe.md', 'name: survey-probe', `name: ${name}`), 'agents/survey-probe.md is not named survey-probe');
+  }
 });
 
 test("guard tools: a tool the skill's text names and the guard lacks, and the reverse", () => {
@@ -121,6 +126,9 @@ test("guard tools: a tool the skill's text names and the guard lacks, and the re
 
 test('move together: a command that runs a script and is not on the update rule', () => {
   expects('files that run scripts move with scripts/', add('commands/new.md', '\nRun `bash ~/.claude/scripts/ground-truth.sh`.\n'), 'does not name commands/new.md');
+  expects('files that run scripts move with scripts/', add('agents/scout.md', ''), 'does not name agents/scout.md');
+  // Named elsewhere in setup is not named in the rule.
+  expects('files that run scripts move with scripts/', (tree) => { add('agents/scout.md', '')(tree); add(SETUP, '\nIt copies `agents/scout.md`.\n')(tree); }, 'does not name agents/scout.md');
 });
 
 test('a check that cannot run fails, and the plan files still in docs/ are a note, not a failure', () => {
@@ -227,7 +235,7 @@ test("numbers: the addendum's cap drifts, and the addendum outgrows it", () => {
 });
 
 test("names: a setup skill's frontmatter name, too", () => {
-  expects('skill names match their folders', swap(SETUP, 'name: setup-config', 'name: setup'), '.claude/skills/setup-config/SKILL.md is named setup');
+  expects('skills are named as their folders, and agent types as their files', swap(SETUP, 'name: setup-config', 'name: setup'), '.claude/skills/setup-config/SKILL.md is named setup');
 });
 
 test('move together: a skill that runs a script and is not on the update rule', () => {
