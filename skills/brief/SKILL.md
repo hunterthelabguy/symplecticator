@@ -9,8 +9,10 @@ license: MIT (checkable done, positive wording and the no-op test adapted 2026-1
 
 # Brief
 
-The agent starts with nothing from this conversation. What you overlooked, it
-will probably overlook too, unless the brief sends it looking.
+Assume the agent knows only what the brief says, and that what you overlooked
+it will overlook too, unless the brief sends it looking. It may also be handed
+the owner's messages, CLAUDE.md and memory, and a fork gets the whole
+conversation, so an answer you leave out can still reach it.
 
 ## First
 
@@ -26,9 +28,9 @@ will probably overlook too, unless the brief sends it looking.
    Then one place to search beyond them, by topic: "search the whole ledger
    for the Workflow tool", not only "read rulings 12 to 15".
 3. **What is open.** The assumption from step 2, any change nobody has
-   reviewed, and Claude's own rulings: each may be overturned with evidence.
-   The owner's rulings are closed; if a file shows one rests on a false
-   premise, the agent reports that and does not act on it.
+   reviewed, and Claude's own rulings: each may be challenged with evidence.
+   The owner's rulings are closed, unless a file shows one rests on a false
+   premise. Either way the agent reports it and does not act on it.
 4. **Done.** A condition the agent can check, covering every item: "each of
    the 12 findings reproduced, fixed or declined with a reason", not "address
    the findings".
@@ -51,20 +53,7 @@ work rests on, never what you think it will find.
 
 - Check the claim that matters most yourself before you repeat it.
 - If it missed something, reread the brief before blaming the agent. When the
-  brief was at fault, fix the template, or replace the example below if the
-  new one teaches more. Keep one example.
+  brief was at fault, tell the owner and propose the fix; `/reflect` says where
+  it goes.
 
-## Example
-
-Three executing critiques of one plan, 2026-12-26. The plan launched a
-workflow from a folder the Workflow tool refuses, which an older ledger entry
-recorded. None of the three briefs named that entry.
-
-- **Critiques 1 and 2 missed it.** The second was told "Ruled points are not
-  findings", with no exception.
-- **Critique 3 found it.** Its brief let it overturn Claude's rulings with
-  evidence, pointed at the one change nobody had reviewed, and asked it to
-  check the launch against the tool's own rules.
-
-One case, and the launch step had changed in between, so it suggests the
-wording mattered and does not prove it.
+Worked example: [brief-examples.md](brief-examples.md).

@@ -38,6 +38,8 @@ Subagent (general-purpose, strongest model, effort high):
     Spec it implements: <SPEC_PATH>, sections <...>
     Base commit the plan assumes: <ref>
     Repo rules: read CLAUDE.md first.
+    Ledgers and older plans: <paths: the repo's ledger, ~/.claude/LEDGER.md,
+    a LEDGER_SETTLED.md beside either, the older plans' folder; or "none">
     Worked examples of past findings: <path to executing-critique-examples.md>
     Last critiqued commit: <sha, or "none" for a first critique>
     Patch folder: <a new folder beside the plan, outside the repo if the
@@ -55,8 +57,8 @@ Subagent (general-purpose, strongest model, effort high):
     finding. Look hardest at:
     - what the plan rests on that nobody has checked: <assumption, or "none
       known">
-    - changes made since the last critique that nobody has reviewed: <list,
-      or "none">
+    - of the changes since the last critique, those nobody has reviewed in
+      any form: <list, or "none">
 
     Method, in this order:
     1. Read the plan and the spec sections it cites. List every claim the
@@ -64,9 +66,8 @@ Subagent (general-purpose, strongest model, effort high):
        command serves). Verify each against the actual files; cite
        path:line. Mark CONFIRMED or PLAUSIBLE.
        Check how the plan uses each outside tool against that tool's own
-       rules. Search the whole ledger and the older plans by topic, not
-       only the entries the plan cites, for a ruling or a recorded failure
-       the plan missed.
+       rules. Search those ledgers and older plans by topic, not only the
+       entries the plan cites, for a ruling or a recorded failure it missed.
     2. In a throwaway git tree of the base commit, apply the plan's first
        N tasks exactly as written, with the plan's own commands. Commit
        each task alone as `T<n> as written`, its body the failure message

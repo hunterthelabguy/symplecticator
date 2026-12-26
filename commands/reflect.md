@@ -61,8 +61,8 @@ file, if any. If it does not, ask before routing state.
 - A subagent that missed something, got something wrong or had to be rerun: read the
   prompt it was given. If the prompt was at fault, propose the fix where the file is
   maintained: to the saved template the prompt came from or, if it was written from
-  scratch, a new example for the `brief` skill in place of the old one, when it
-  teaches more. That skill keeps one example.
+  scratch, a new example in the `brief` skill's examples file in place of the old
+  one, when it teaches more. That file keeps one.
 - A defect found this session that an earlier step had passed (critique, simplify,
   clearing review): one escape record, by
   `node ~/.claude/scripts/costs.mjs add --kind escape` naming that step's run
