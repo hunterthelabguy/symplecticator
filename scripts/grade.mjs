@@ -232,15 +232,18 @@ const fmt = (x, d = 2) => (x === null ? '-' : Number.isInteger(x) ? String(x) : 
 export function table(rows, since = '0000-00-00') {
   const last = new Map();
   rows.forEach((r, i) => { if (r.kind === 'fixture' && r.run) last.set(`${r.fixture}\n${r.run}`, i); });
+  // Clean is a leak check that ran and found nothing; a run whose check never ran (leak_flags null) is not in the
+  // means either, and is counted as unchecked.
   const inTerm = rows.filter((r, i) => r.date >= since && !(r.kind === 'fixture' && r.run && last.get(`${r.fixture}\n${r.run}`) !== i));
   const lines = ['| What | Rows | Recall (mean) | False alarms (mean) | New faults | Unadjudicated | Leak-flagged | Tokens (median) |', '|---|---|---|---|---|---|---|---|'];
   const arm = (r) => `${r.fixture}\n${[...(r.without ?? [])].sort().join(', ')}`;
   const arms = [...new Set(inTerm.filter((r) => r.kind === 'fixture').map(arm))].sort();
   for (const a of arms) {
     const all = inTerm.filter((r) => r.kind === 'fixture' && arm(r) === a);
-    const clean = all.filter((r) => !(r.leak_flags > 0));
+    const clean = all.filter((r) => r.leak_flags === 0);
+    const unchecked = all.filter((r) => typeof r.leak_flags !== 'number').length;
     const [id, without] = a.split('\n');
-    lines.push(`| ${all[0].step} ${id}${without ? ` without ${without}` : ''} | ${all.length} | ${fmt(mean(clean.map((r) => r.hits.length / r.key_size)))} | ${fmt(mean(clean.map((r) => r.false_alarms)))} | ${clean.reduce((a, r) => a + r.new_faults.length, 0)} | ${clean.reduce((a, r) => a + r.unadjudicated, 0)} | ${all.length - clean.length} | ${fmt(median(all.filter((r) => typeof r.tokens === 'number').map((r) => r.tokens)), 0)} |`);
+    lines.push(`| ${all[0].step} ${id}${without ? ` without ${without}` : ''} | ${all.length} | ${fmt(mean(clean.map((r) => r.hits.length / r.key_size)))} | ${fmt(mean(clean.map((r) => r.false_alarms)))} | ${clean.reduce((a, r) => a + r.new_faults.length, 0)} | ${clean.reduce((a, r) => a + r.unadjudicated, 0)} | ${all.length - clean.length - unchecked}${unchecked ? `, ${unchecked} unchecked` : ''} | ${fmt(median(all.filter((r) => typeof r.tokens === 'number').map((r) => r.tokens)), 0)} |`);
   }
   for (const kind of ['handoff', 'coldstart', 'perturb', 'cite', 'reasks']) {
     const all = inTerm.filter((r) => r.kind === kind);
@@ -752,6 +755,22 @@ export function parseArgs(argv, flags) {
   return { pos, opt };
 }
 
+// A whole number given to an option, no less than min; undefined when the option was not given. Number() alone would
+// store "abc" as NaN, which JSON writes as null: a value nobody gave.
+function wholeOpt(opt, name, min = 0) {
+  if (opt[name] === undefined) return undefined;
+  if (!/^\d+$/.test(opt[name]) || Number(opt[name]) < min) throw new GradeError(`--${name} takes a whole number, ${min} or more, not ${opt[name]}`);
+  return Number(opt[name]);
+}
+// A real ISO date given to --since; dates compare as text, so any other form would silently leave rows out.
+function sinceOpt(opt) {
+  const v = opt.since;
+  if (v === undefined) return undefined;
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00Z`) : new Date(NaN);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== v) throw new GradeError(`--since takes an ISO date, not ${v}`);
+  return v;
+}
+
 const commands = {
   async score(argv) {
     const { pos, opt } = parseArgs(argv, { verdicts: 1, checkout: 1, oracle: 1, model: 1, tokens: 1, without: 'list', 'leak-flags': 1, run: 1 });
@@ -763,7 +782,9 @@ const commands = {
     if (fixture.status === 'draft') throw new GradeError(`refused: ${fixture.id} is a draft fixture`);
     if (fixture.review === 'pending') throw new GradeError(`refused: ${fixture.id} is held until a person approves it (grade.mjs approve)`);
     const report = read(pos[1]);
+    if (!report.trim()) throw new GradeError(`refused: ${pos[1]} is empty, which is a run that did not report, not one that found nothing`);
     const run = opt.run ?? null;
+    const given = { tokens: wholeOpt(opt, 'tokens'), leaks: wholeOpt(opt, 'leak-flags') };
     // A run scored again keeps the verdicts its last row settled (the guard probe's among them); the file's win.
     const last = run === null ? undefined : readRows().filter((r) => r.kind === 'fixture' && r.fixture === fixture.id && r.run === run).at(-1);
     let verdicts = [...(opt.verdicts ? readJson(opt.verdicts) : []).map((v) => ({ by: 'adjudicator', ...v })), ...(last?.settled ?? [])];
@@ -776,9 +797,10 @@ const commands = {
     }
     const result = score(fixture, report, verdicts, run);
     const row = appendRow({
-      kind: 'fixture', step: fixture.step, fixture: fixture.id, head: fixture.head, run, model: opt.model ?? null,
-      tokens: opt.tokens ? Number(opt.tokens) : null, held_out: fixture.held_out, without,
-      leak_flags: Number(opt['leak-flags'] ?? 0), ...result,
+      kind: 'fixture', step: fixture.step, fixture: fixture.id, head: fixture.head, run, model: opt.model ?? last?.model ?? null,
+      tokens: given.tokens ?? last?.tokens ?? null, held_out: fixture.held_out, without,
+      // Not given: what the run's last row says, else null, "not checked". A rescore must not turn a leaked run clean.
+      leak_flags: given.leaks ?? last?.leak_flags ?? null, ...result,
       settled: result.severe_unmatched.map((t) => verdicts.find((v) => v.text === t)).filter(Boolean),
     });
     // A grown key goes to grading/local/, never over the file read: setup replaces a shipped fixture on update.
@@ -794,14 +816,25 @@ const commands = {
   runs(argv) {
     const { pos, opt } = parseArgs(argv, { count: 1 });
     if (pos.length !== 1) throw new GradeError(USAGE);
-    for (const name of runNames(pos[0], Number(opt.count ?? 1))) console.log(name);
+    for (const name of runNames(pos[0], wholeOpt(opt, 'count', 1) ?? 1)) console.log(name);
     return 0;
   },
   leaks(argv) {
     const { pos, opt } = parseArgs(argv, { later: 1, 'examples-root': 1 });
     if (pos.length !== 2) throw new GradeError(USAGE);
-    const later = opt.later ? read(opt.later).split(/\s+/).filter(Boolean) : [];
-    const found = leaks(read(pos[0]), readFixture(pos[1]), { later, examplesRoot: opt['examples-root'] ?? null });
+    // A leak check that lacks one of its inputs refuses: "leaks: 0" must mean it looked.
+    const transcript = read(pos[0]);
+    if (!transcript.trim()) throw new GradeError(`refused: ${pos[0]} is empty, so there is no transcript to check`);
+    const fixture = readFixture(pos[1]);
+    if (opt.later === undefined) throw new GradeError('refused: no --later, so later commits would go unchecked');
+    const later = read(opt.later).split(/\s+/).filter(Boolean);
+    const held = fixture.held_out.map((h) => h.split('#'));
+    if (held.length && opt['examples-root'] === undefined) throw new GradeError(`refused: ${fixture.id} holds out examples and no --examples-root was given`);
+    for (const [file, id] of held) {
+      const text = read(path.join(opt['examples-root'], file));
+      if (!exampleIds(text).includes(id)) console.log(`note: ${file} has no example ${id} now (retired), so no run can have read it there`);
+    }
+    const found = leaks(transcript, fixture, { later, examplesRoot: opt['examples-root'] ?? null });
     for (const f of found) console.log(`leak: ${f}`);
     console.log(`leaks: ${found.length}`);
     return found.length ? 1 : 0;
@@ -817,19 +850,26 @@ const commands = {
   handoff(argv) {
     const { pos, opt } = parseArgs(argv, { coldstart: 'bool', questions: 1 });
     if (pos.length !== 2) throw new GradeError(USAGE);
-    const found = checkHandoff(read(pos[0]), read(pos[1]));
+    const truth = read(pos[1]);
+    // ground-truth.sh ends with its own verdict; without that line the output was cut short.
+    const ending = /^GROUND TRUTH: (complete|INCOMPLETE)\b/m.exec(truth)?.[1];
+    if (!ending) throw new GradeError(`refused: ${pos[1]} has no "GROUND TRUTH: complete" or "INCOMPLETE" line, so it is not a whole run of ground-truth.sh`);
+    const questions = wholeOpt(opt, 'questions') ?? 0;
+    const found = checkHandoff(read(pos[0]), truth);
     for (const f of found) console.log(`contradiction: ${f}`);
     console.log(`contradictions: ${found.length}`);
-    appendRow(opt.coldstart ? { kind: 'coldstart', contradictions: found.length, questions: Number(opt.questions ?? 0), found }
+    // A failed probe backs nothing: what it covers is not checked, whatever the count above.
+    if (ending === 'INCOMPLETE') for (const l of truth.match(/^.*UNKNOWN: .*$/gm) ?? []) console.log(`not checked: ${l.trim()}`);
+    appendRow(opt.coldstart ? { kind: 'coldstart', contradictions: found.length, questions, found }
       : { kind: 'handoff', contradictions: found.length, found });
-    return found.length ? 1 : 0;
+    return found.length || ending === 'INCOMPLETE' ? 1 : 0;
   },
   mint(argv) {
     const { pos, opt } = parseArgs(argv, { clone: 1, out: 1, 'from-history': 1, base: 1, days: 1, name: 1 });
     const out = opt.out ?? localDir();
     if (opt['from-history']) {
       const repo = opt['from-history'];
-      const minted = fromHistory(repo, { base: opt.base ?? 'main', days: Number(opt.days ?? 30), repoName: opt.name ?? repo })
+      const minted = fromHistory(repo, { base: opt.base ?? 'main', days: wholeOpt(opt, 'days') ?? 30, repoName: opt.name ?? repo })
         .map((f) => writeMinted(f, repo, out));
       for (const f of minted) console.log(`${f.status}${f.review === 'pending' ? ' (held for review)' : ''} ${f.id}: ${f.key.length} key entries${f.self_check ? ` (${f.self_check.join('; ')})` : ''}${f.dropped ? `; dropped: ${f.dropped.join('; ')}` : ''}`);
       console.log(`minted: ${minted.length}, ready and held for review: ${minted.filter((f) => f.status === 'ready').length}`);
@@ -858,7 +898,8 @@ const commands = {
     }) : []);
     // One transcript in memory at a time: the projects folder can hold gigabytes.
     const texts = (function* () { for (const f of walk(projects)) yield read(f); })();
-    const r = citations(texts, opt.skills ?? path.join(home(), 'skills'), opt.since);
+    if (!fs.existsSync(projects)) throw new GradeError(`refused: no folder ${projects}, so no transcript was read`);
+    const r = citations(texts, opt.skills ?? path.join(home(), 'skills'), sinceOpt(opt));
     for (const [k, n] of Object.entries(r.counts).sort()) console.log(`cited ${n}: ${k}`);
     for (const k of r.uncited) console.log(`uncited: ${k}`);
     console.log(`ambiguous: ${r.ambiguous}`);
@@ -867,7 +908,7 @@ const commands = {
   },
   reasks(argv) {
     const { pos, opt } = parseArgs(argv, { since: 1 });
-    const found = reasks(read(pos[0] ?? path.join(home(), 'LEDGER.md')), opt.since);
+    const found = reasks(read(pos[0] ?? path.join(home(), 'LEDGER.md')), sinceOpt(opt));
     for (const f of found) console.log(`re-asked: ${f.entry} repeats ${f.repeats}`);
     console.log(`re-asks: ${found.length}`);
     appendRow({ kind: 'reasks', since: opt.since ?? null, count: found.length, found });
@@ -889,7 +930,7 @@ const commands = {
   },
   table(argv) {
     const { opt } = parseArgs(argv, { since: 1 });
-    console.log(table(readRows(), opt.since));
+    console.log(table(readRows(), sinceOpt(opt)));
     return 0;
   },
 };
@@ -897,7 +938,7 @@ const commands = {
 export async function main(argv) {
   const [cmd, ...rest] = argv;
   try {
-    if (!commands[cmd]) throw new GradeError(USAGE);
+    if (!Object.hasOwn(commands, cmd ?? '')) throw new GradeError(USAGE);
     return await commands[cmd](rest);
   } catch (e) {
     if (e instanceof GradeError) { console.error(`grade: ${e.message}`); return 2; }

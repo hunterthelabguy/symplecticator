@@ -189,8 +189,10 @@ Before emitting, check the block against the ground truth you just ran:
 save the block and that output to scratch files and run
 `node ~/.claude/scripts/grade.mjs handoff <block file> <ground truth file>`.
 Each `contradiction:` line is a claim the facts do not back: fix it in the
-block. Run the check once; its row in `~/.claude/grades.jsonl` records what
-the first draft got wrong, which is the grade.
+block. A `not checked:` line is a probe that failed, so no claim it covers is
+backed: name it in State. Run the check once; its row in
+`~/.claude/grades.jsonl` records what the first draft got wrong, which is
+the grade.
 
 ## 5. Human handoff (opt-in: only when the hint says "human")
 
