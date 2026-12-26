@@ -136,6 +136,8 @@ else
   check "Review not at line start does not count" \
     [ "$(verdict '[{"body": "Clearing Review: Opus at abc1234"}]')" = "false|false" ]
   check "null body" [ "$(verdict '[{"body": null}]')" = "false|false" ]
+  check "a line that denies the clearance does not count" \
+    [ "$(verdict '[{"body": "Review: a at abc1234\nReview: round 2, NOT CLEARED, at abc1234"}]')" = "false|false" ]
 
   REVIEW_DEF=$(sed -n '/^def review:/,/end end;$/p' "$GT")
   if [ -z "$REVIEW_DEF" ]; then
@@ -148,7 +150,12 @@ else
       '"Review: Opus at ABC1234"' '"Review: at abc1234"' '"Review:  at abc1234"' '"Review:  Opus at abc1234"'
       '"Review: Opus at abc123"'
       '"Review: Opus at abc1234abc1234abc1234abc1234abc1234abc123"'
-      '"x\nReview: A at abc1234 CLEARED\nReview: B at abc1234"' null)
+      '"x\nReview: A at abc1234 CLEARED\nReview: B at abc1234"' null
+      '"Review: A at abc1234\nReview: round 2, NOT CLEARED, at abc1234"' '"Review: not cleared at abc1234\nReview: B at abc1234"'
+      '"Review: <reviewer> at abc1234"' '"Review: Notary, unskipped, at abc1234"')
+    denials=(not never uncleared unreviewed skipped pending refused rejected failed)
+    first=${#bodies[@]}
+    for w in "${denials[@]}"; do bodies+=("\"Review: $w at abc1234\""); done
     all="[$(IFS=,; printf '%s' "${bodies[*]}")]"
     # The programs are built outside "$(...)": bash 3.2 brace-expands {a, b} in a quoted string nested there.
     gate_prog="$all | map([{body: .}] | ($GATE_JQ) | split(\"\t\")[0]) | join(\" \")"
@@ -163,6 +170,10 @@ else
       eval '[ "${#gate_says[@]}" = "${#bodies[@]}" ] && [ "${#gt_says[@]}" = "${#bodies[@]}" ]'
     for i in "${!bodies[@]}"; do
       check "gate agrees with ground truth on ${bodies[i]}" [ "${gate_says[i]:-}" = "${gt_says[i]:-}" ]
+    done
+    # Agreement alone would pass a word dropped from both scripts.
+    for i in "${!denials[@]}"; do
+      check "${denials[i]}: denies the clearance" [ "${gate_says[first + i]:-}" = "false" ]
     done
   fi
 fi

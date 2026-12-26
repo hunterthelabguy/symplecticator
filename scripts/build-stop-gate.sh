@@ -20,9 +20,12 @@
 set -u
 
 # "nopr", or whether the body has a Review line and the block's "Your task:" label, as "true<TAB>false". The
-# Review-line pattern is ground-truth.sh's, line for line; the test runs both on the same bodies.
+# Review-line pattern and the words that deny a clearance are ground-truth.sh's, line for line; the test runs both
+# on the same bodies.
 GATE_JQ='if length == 0 then "nopr" else (.[0].body // "") as $b
-  | [([$b | splits("\r?\n") | test("^[ \t]*Review: (?P<who>.+) at `?(?P<sha>[0-9a-f]{7,40})`?[ \t.]*$")] | any),
+  | [([$b | splits("\r?\n") | capture("^[ \t]*Review: (?P<who>.+) at `?(?P<sha>[0-9a-f]{7,40})`?[ \t.]*$")]
+      | length > 0 and (.[-1].who
+        | test("<|\\b(not|never|uncleared|unreviewed|skipped|pending|refused|rejected|failed)\\b"; "i") | not)),
      ($b | contains("Your task:"))] | @tsv end'
 
 input=$(cat)
