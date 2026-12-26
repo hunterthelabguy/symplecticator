@@ -316,7 +316,7 @@ function words(toks) {
     const h = w[0];
     if (PREFIX.has(h) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(h ?? '')) {
       if (PREFIX.has(h) && h !== '{') w.reserved = true;
-      else if (h !== '{') w.assigns.push(h);
+      else if (!PREFIX.has(h)) w.assigns.push(h);
       w.shift();
       continue;
     }
@@ -572,16 +572,9 @@ function cdTarget(rest) {
 }
 const isDir = (p) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 
-// Writes and removals are checked in every folder seen: the starting folder and each folder a cd names, resolved from
-// every folder seen, since the guard cannot always tell whether bash ran a cd in its own shell (a list ended by &, a
-// piped group). A cd ended by | or & runs in a shell bash throws away, and one run by a wrapper is a program of its
-// own (another command); neither names a folder.
-// A push or commit needs the one folder it runs in, cwds. A cd bash keeps, with no reserved word before it, while
-// every command before it in the call was a cd that moved, moves each folder to its target where that is a folder;
-// any other cd adds its targets, and a push or commit with more than one folder is refused.
-// Commands the guard models (their writes are read above), and readers, which write nothing a word names. Any other
-// command is refused when a word names protected config: as a path, or after = (dd's of=, --file=).
-const MODELLED = new Set(['cd', 'git', 'gh', 'tee', 'cp', 'mv', 'rm', 'sed']);
+// Commands the guard models besides git (their writes are read above), and readers, which write nothing a word names.
+// Any other command is refused when a word names protected config: as a path, or after = (dd's of=, --file=).
+const MODELLED = new Set(['cd', 'gh', 'tee', 'cp', 'mv', 'rm', 'sed']);
 const READERS = new Set(['cat', 'head', 'tail', 'less', 'more', 'grep', 'egrep', 'fgrep', 'rg', 'wc', 'ls', 'stat',
   'file', 'diff', 'cmp', 'cksum', 'md5sum', 'sha1sum', 'sha256sum', 'sha512sum', 'readlink', 'realpath', 'basename',
   'dirname', 'test', '[', '[[', 'echo', 'printf', 'jq', 'cygpath', 'du', 'tree', 'type', 'which', 'true', 'false', ':',
@@ -603,6 +596,13 @@ function unmodelled([cmd, ...rest], hit) {
   }
 }
 
+// Writes and removals are checked in every folder seen: the starting folder and each folder a cd names, resolved from
+// every folder seen, since the guard cannot always tell whether bash ran a cd in its own shell (a list ended by &, a
+// piped group). A cd ended by | or & runs in a shell bash throws away, and one run by a wrapper is a program of its
+// own (another command); neither names a folder.
+// A push or commit needs the one folder it runs in, cwds. A cd bash keeps, with no reserved word before it, while
+// every command before it in the call was a cd that moved, moves each folder to its target where that is a folder;
+// any other cd adds its targets, and a push or commit with more than one folder is refused.
 function bash(command, start) {
   const rules = protectedRules(start);
   let cwds = [start];
