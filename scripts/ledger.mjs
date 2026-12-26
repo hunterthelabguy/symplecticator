@@ -56,6 +56,33 @@ export const hasNumberedBullets = (text, prefix) => new RegExp(`^- \\*\\*${prefi
 // this script does not. A backtick line that has a backtick later on is code within a line, not a fence.
 const FENCE = /^ {0,3}(?:(`{3,})[^`]*$|(~{3,}))/;
 
+// The id in a line that is written as an entry's heading and is not read as one, or null: a heading of another
+// level ("### L3 (2030-01-03)"), another mark after the number ("## L4, 2030-01-04"), a number with nothing after
+// it, a bold paragraph with a date. Only a line that ends at the number or goes on to a date counts, so a heading
+// inside an entry that speaks of a ruling ("### L3 and L4 compared") is left alone.
+export function strayId(line, prefix) {
+  if (entryId(line, prefix, { unnumbered: false }) !== null) return null;
+  const m = line.match(new RegExp(`^(?:#{1,6}[ \\t]+(?:\\*\\*)?|\\*\\*)(${prefix}\\d+)(?:[ \\t*.:]*$|[^A-Za-z0-9]*\\d{4}-\\d{2}-\\d{2})`));
+  return m ? m[1] : null;
+}
+// Each stray heading of a ledger outside a fenced block, as { id, line }.
+function strays(text, prefix) {
+  const out = [];
+  let fence = null;
+  for (const line of text.split(/\r?\n/)) {
+    const mark = line.match(FENCE);
+    const run = mark && (mark[1] || mark[2]);
+    if (fence === null && run) { fence = run; continue; }
+    if (fence !== null) {
+      if (run && run[0] === fence[0] && run.length >= fence.length && blank(line.slice(line.indexOf(run) + run.length))) fence = null;
+      continue;
+    }
+    const id = strayId(line, prefix);
+    if (id !== null) out.push({ id, line: trim(line) });
+  }
+  return out;
+}
+
 // Split a ledger into segments. An entry runs from its heading line to the line before the next entry, the
 // next `## ` line that is not an entry, or the end of the file. A `# ` line ends nothing, and a line inside a
 // fenced code block neither ends an entry nor starts one. Text that belongs to no entry (the header, a dated
@@ -230,6 +257,22 @@ export function check(dir) {
       problems.push(`${r.id}: superseded-by must name a ruling in the index, found "${r['superseded-by']}"`);
     }
   }
+  // A ruling is superseded by a later one, so following superseded-by from any row must end at a row that stands.
+  const by = new Map(ix.rows.filter((r) => r.status === 'superseded').map((r) => [r.id, r['superseded-by']]));
+  const looped = new Set();
+  for (const id of by.keys()) {
+    const chain = [id];
+    while (by.has(chain.at(-1)) && !chain.includes(by.get(chain.at(-1)))) chain.push(by.get(chain.at(-1)));
+    if (by.get(chain.at(-1)) !== id || looped.has(id)) continue;
+    for (const p of chain) looped.add(p);
+    problems.push(`${id}: superseded in a loop (${[...chain, id].join(' by ')}), so no ruling of it stands`);
+  }
+  for (const f of [ACTIVE, SETTLED]) {
+    if (!fs.existsSync(path.join(dir, f))) continue;
+    for (const s of strays(read(path.join(dir, f)), ix.settings.prefix)) {
+      problems.push(`${s.id}: ${f} has a heading that is not read as an entry: "${cut(s.line, 60)}"; write it as "## ${s.id} (<date>): <title>"`);
+    }
+  }
   for (const id of where.keys()) if (!rowIds.has(id)) problems.push(`${id}: an entry with no row`);
   for (const o of ix.open) if (!rowIds.has(unstruck(o.ruling))) problems.push(`open item "${o.item}": no ruling ${unstruck(o.ruling)} in the index`);
   const threshold = Number(ix.settings['threshold-bytes']);
@@ -398,7 +441,10 @@ export function next(dir, { waitMs = 10000 } = {}) {
     let max = 0;
     for (const f of [ACTIVE, SETTLED]) {
       if (!fs.existsSync(path.join(dir, f))) continue;
-      for (const m of read(path.join(dir, f)).matchAll(headingLine)) max = Math.max(max, Number(m[1] || m[2]));
+      const text = read(path.join(dir, f));
+      for (const m of text.matchAll(headingLine)) max = Math.max(max, Number(m[1] || m[2]));
+      // A heading check reports as misread holds its number too, so next never hands that number out again.
+      for (const s of strays(text, prefix)) max = Math.max(max, Number(s.id.slice(prefix.length)));
     }
     for (const r of ix.rows) {
       const m = r.id.match(rowId);
