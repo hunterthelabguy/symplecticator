@@ -60,6 +60,11 @@ file, if any. If it does not, ask before routing state.
   retro lines; retire the entry it supersedes. More is not better: the file
   loads whenever its skill runs, so an entry that misleads or no longer fits
   is retired too.
+- A subagent that missed something, got something wrong or had to be rerun: read the
+  prompt it was given. If the prompt was at fault, propose the fix where the file is
+  maintained: to the saved template the prompt came from or, if it was written from
+  scratch, a new example in the `brief` skill's examples file in place of the old
+  one, when it teaches more. That file keeps one.
 - A defect found this session that an earlier step had passed (critique, simplify,
   clearing review): one escape record, by
   `node ~/.claude/scripts/costs.mjs add --kind escape` naming that step's run

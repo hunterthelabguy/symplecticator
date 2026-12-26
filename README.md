@@ -135,6 +135,7 @@ restore from `~/.claude/setup-backups/`, using the list in
 | `writing-plans` | Turns an approved spec into a task plan, then builds its first tasks in a scratch copy to find what reading misses (the executing critique). |
 | `/build` | Executes a plan as a task graph ending in a draft pull request, with a resume block for the next session in its body; `/build overnight` runs it unattended once enabled. |
 | `/perturb` | Works with wide latitude toward an ambitious result on a showcase branch you mine; a hook lets through only the tools it can check and refuses default-branch and force pushes, merges, config writes, agents and the other shells. Needs node. |
+| `brief` | How to write the prompt for a subagent: the assumption that would ruin the result, where to look, what is open to challenge, what counts as done. Fires on its own before a prompt written from scratch. |
 | `frames` | Generators and checks for the 0 to 2 bets that end a task's report. |
 | Ground truth (`scripts/`) | `ground-truth.sh` prints what is true in your repos right now, read from git and GitHub: pushed or not, merged or not, open pull requests with their CI and clearing-review verdicts. `/handoff` writes its block from it, and the next session runs it first. `/build`'s Stop hook and the optional resume hook rely on the same facts. `commit-scan.sh` refuses a `/perturb` commit that holds a value from your untracked scan list. |
 | Ledger (`scripts/`) | `ledger.mjs` keeps a decision ledger small. An index file beside `LEDGER.md` holds each ruling's status and the open items. The script checks that the two agree, reserves the next ruling number, settles rounds whose pull request has merged, and moves settled rulings to `LEDGER_SETTLED.md` with their text unchanged. `/handoff` runs its check once a ledger has an index: to give yours one, run `node ~/.claude/scripts/ledger.mjs init <prefix>` in the folder that holds `LEDGER.md`, where the prefix is the capital letter or letters your ruling numbers start with (`L` for `L12`). `init` marks every row `unclassified`; the index it writes says what each status means, and you set them by hand. It needs Node 18.13 or later. |
@@ -334,7 +335,7 @@ MIT for this repository's own work ([LICENSE](LICENSE)); where it started
 from is in [ORIGIN.md](ORIGIN.md).
 
 Several skills are adapted from MIT-licensed work: Matt Pocock's skills
-(tdd, diagnosing-bugs, and parts of build and critique), Jesse Vincent's
+(tdd, diagnosing-bugs, and parts of brief, build and critique), Jesse Vincent's
 superpowers (spec-first, writing-plans, verification-before-completion and
 the task reviewer prompt), and DietrichGebert's ponytail. Each skill folder
 carries its license. The ground-truth script, its test, and the "Reading the
