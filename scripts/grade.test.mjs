@@ -31,6 +31,8 @@ const fixture = (over = {}) => ({
   ...over,
 });
 const put = (dir, name, text) => { const p = path.join(dir, name); fs.writeFileSync(p, text); return p; };
+// The clearing review's examples file under a config folder, as fixture() names it in held_out.
+const examplesFile = (dir, text) => { fs.mkdirSync(path.join(dir, 'skills', 'build'), { recursive: true }); put(dir, 'skills/build/clearing-review-examples.md', text); };
 // A git command in dir that must succeed; returns its output.
 const gitIn = (dir, ...a) => {
   const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t', '-c', 'core.autocrlf=false', '-c', 'init.defaultBranch=main', '-C', dir, ...a], { encoding: 'utf8' });
@@ -146,14 +148,79 @@ test('leaks: a later commit, a held-out heading, as written or JSON-escaped; the
 
 test('leaks CLI: exit 1 and a leak line for each leak, exit 0 when clean; score records the leak count it is given', (t) => {
   const h = tmp(t);
+  examplesFile(h, '## C9. The oracle found it (real)\n');
   const fx = put(h, 'fx.json', JSON.stringify(fixture()));
   const later = put(h, 'later.txt', '1234567aaaa\n');
-  const leak = cli(h, 'leaks', put(h, 'a.jsonl', 'read 1234567\n'), fx, '--later', later);
+  const leak = cli(h, 'leaks', put(h, 'a.jsonl', 'read 1234567\n'), fx, '--later', later, '--examples-root', h);
   assert.deepEqual([leak.status, leak.stdout], [1, 'leak: later commit 1234567\nleaks: 1\n']);
-  const clean = cli(h, 'leaks', put(h, 'b.jsonl', 'read abc1234\n'), fx, '--later', later);
+  const clean = cli(h, 'leaks', put(h, 'b.jsonl', 'read abc1234\n'), fx, '--later', later, '--examples-root', h);
   assert.deepEqual([clean.status, clean.stdout], [0, 'leaks: 0\n']);
   assert.equal(cli(h, 'score', fx, put(h, 'r.md', '- x\n'), '--leak-flags', '2').status, 0);
   assert.equal(G.readRows(h)[0].leak_flags, 2);
+});
+
+test('leaks CLI: a check that lacks an input refuses, so "leaks: 0" always means it looked', (t) => {
+  const h = tmp(t);
+  examplesFile(h, '## C9. The oracle found it (real)\n');
+  const fx = put(h, 'fx.json', JSON.stringify(fixture()));
+  const later = put(h, 'later.txt', '');
+  const text = put(h, 'a.jsonl', 'read abc1234\n');
+  const refused = (re, ...args) => { const r = cli(h, 'leaks', ...args); assert.deepEqual([r.status, r.stdout], [2, ''], String(re)); assert.match(r.stderr, re); };
+  refused(/no --later/, text, fx, '--examples-root', h);
+  refused(/no --examples-root/, text, fx, '--later', later);
+  refused(/is empty/, put(h, 'e.jsonl', '\n'), fx, '--later', later, '--examples-root', h);
+  refused(/cannot read .*clearing-review-examples\.md/, text, fx, '--later', later, '--examples-root', path.join(h, 'none'));
+  // An empty later list is an answer (head is the clone's newest commit), and so is a fixture that holds out nothing.
+  assert.equal(cli(h, 'leaks', text, fx, '--later', later, '--examples-root', h).stdout, 'leaks: 0\n');
+  assert.equal(cli(h, 'leaks', text, put(h, 'n.json', JSON.stringify(fixture({ held_out: [] }))), '--later', later).stdout, 'leaks: 0\n');
+  examplesFile(h, '## C1. Another (real)\n');
+  const retired = cli(h, 'leaks', text, fx, '--later', later, '--examples-root', h);
+  assert.deepEqual([retired.status, retired.stdout], [0, 'note: skills/build/clearing-review-examples.md has no example C9 now (retired), so no run can have read it there\nleaks: 0\n']);
+});
+
+test('score CLI: a leak count not given is null, not clean, and a rescore keeps the run\'s count, tokens and model', (t) => {
+  const h = tmp(t);
+  const fx = put(h, 'fx.json', JSON.stringify(fixture()));
+  const rep = put(h, 'r.md', 'Major: `nohup cd a`\n');
+  const last = () => { const r = G.readRows(h).at(-1); return [r.leak_flags, r.tokens, r.model]; };
+  const score = (...args) => { const r = cli(h, 'score', fx, rep, ...args); assert.equal(r.status, 0, r.stderr); return last(); };
+  assert.deepEqual(score('--run', 'a'), [null, null, null]);
+  assert.match(G.table(G.readRows(h)), /\| clearing-review fx \| 1 \| - \| - \| 0 \| 0 \| 0, 1 unchecked \| - \|/, 'an unchecked run is in no mean');
+  assert.deepEqual(score('--run', 'b', '--leak-flags', '2', '--tokens', '5000', '--model', 'm'), [2, 5000, 'm']);
+  assert.deepEqual(score('--run', 'b', '--verdicts', put(h, 'v.json', '[]')), [2, 5000, 'm'], 'a leaked run stays leaked');
+  assert.deepEqual(score('--run', 'b', '--leak-flags', '0', '--tokens', '0', '--model', 'n'), [0, 0, 'n'], 'a value given wins, zero included');
+  assert.match(G.table(G.readRows(h)), /\| 2 \| 0\.50 \| 0 \| 0 \| 0 \| 0, 1 unchecked \| 0 \|/);
+});
+
+test('CLI: an empty report, a number that is not one, a since that is no date and a missing transcripts folder refuse, writing nothing', (t) => {
+  const h = tmp(t);
+  const fx = put(h, 'fx.json', JSON.stringify(fixture()));
+  const rep = put(h, 'r.md', '- x\n');
+  const refused = (re, ...args) => { const r = cli(h, ...args); assert.deepEqual([r.status, r.stdout], [2, ''], args.join(' ')); assert.match(r.stderr, re); };
+  refused(/is empty, which is a run that did not report/, 'score', fx, put(h, 'e.md', ' \n'));
+  refused(/--tokens takes a whole number/, 'score', fx, rep, '--tokens', 'abc');
+  refused(/--leak-flags takes a whole number/, 'score', fx, rep, '--leak-flags', 'yes');
+  refused(/--count takes a whole number, 1 or more/, 'runs', 'fx', '--count', '0');
+  refused(/--questions takes a whole number/, 'handoff', rep, put(h, 'gt.txt', 'GROUND TRUTH: complete\n'), '--coldstart', '--questions', 'x');
+  refused(/--days takes a whole number/, 'mint', '--from-history', h, '--days', 'x');
+  for (const cmd of ['table', 'cite', 'reasks']) {
+    for (const since of ['2030-1-2', 'january', '2030-02-30']) refused(/--since takes an ISO date/, cmd, ...(cmd === 'reasks' ? [rep] : []), ...(cmd === 'cite' ? ['--projects', h] : []), '--since', since);
+  }
+  refused(/no folder/, 'cite', '--projects', path.join(h, 'none'));
+  refused(/usage:/, 'toString');
+  assert.deepEqual(G.readRows(h), []);
+});
+
+test('handoff CLI: a ground truth cut short refuses; one with a failed probe says what was not checked and exits 1', (t) => {
+  const h = tmp(t);
+  const block = put(h, 'b.txt', 'Repo: proj, main @ abcdef1 (pushed)\nRulings asked of the owner: 0; made by Claude: 0');
+  const truth = (unknown, end) => `== ~/proj\n${unknown}  origin/main: abcdef1 12-01 10:00 x\n  worktrees:\n    ~/proj [main]: = origin/main\n\n${end}`;
+  const cut = cli(h, 'handoff', block, put(h, 'cut.txt', truth('', '')));
+  assert.deepEqual([cut.status, cut.stdout, G.readRows(h).length], [2, '', 0]);
+  const whole = cli(h, 'handoff', block, put(h, 'ok.txt', truth('', 'GROUND TRUTH: complete\n')));
+  assert.deepEqual([whole.status, whole.stdout], [0, 'contradictions: 0\n']);
+  const failed = cli(h, 'handoff', block, put(h, 'bad.txt', truth('  UNKNOWN: git fetch origin failed\n', 'GROUND TRUTH: INCOMPLETE, 1 probe(s) failed; read their sections as UNKNOWN\n')));
+  assert.deepEqual([failed.status, failed.stdout], [1, 'contradictions: 0\nnot checked: UNKNOWN: git fetch origin failed\n']);
 });
 
 test('score CLI: a row per run; a grown key goes to grading/local; a rescore keeps its verdicts, not its growth; refusals write nothing', (t) => {
