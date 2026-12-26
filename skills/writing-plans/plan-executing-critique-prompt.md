@@ -49,11 +49,24 @@ Subagent (general-purpose, strongest model, effort high):
     contradicted, an unchanged passage now false, a requirement dropped
     without a ruling) before any new finding.
 
+    **What is open.** The owner's rulings are closed; if a file shows one
+    rests on a false premise, report that and change nothing for it. A
+    ruling marked as Claude's may be overturned with evidence: that is a
+    finding. Look hardest at:
+    - what the plan rests on that nobody has checked: <assumption, or "none
+      known">
+    - changes made since the last critique that nobody has reviewed: <list,
+      or "none">
+
     Method, in this order:
     1. Read the plan and the spec sections it cites. List every claim the
        plan makes about the repo (counts, paths, flags, imports, what a
        command serves). Verify each against the actual files; cite
        path:line. Mark CONFIRMED or PLAUSIBLE.
+       Check how the plan uses each outside tool against that tool's own
+       rules. Search the whole ledger and the older plans by topic, not
+       only the entries the plan cites, for a ruling or a recorded failure
+       the plan missed.
     2. In a throwaway git tree of the base commit, apply the plan's first
        N tasks exactly as written, with the plan's own commands. Commit
        each task alone as `T<n> as written`, its body the failure message
