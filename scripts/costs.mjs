@@ -422,10 +422,33 @@ export function similar(file, step, { model, repo } = {}) {
   return { out, skipped: skippedOf(log) };
 }
 
+// The blockers and majors clearing reviews found after a pull request's first clearing round: each is one an
+// earlier round read past, or one a fix round made. A run's round is its round key, else its place among the
+// clearing runs of its repo and pull request (or plan), in the log's order whatever the range; a run that has none
+// of the three counts as a first round, so the figure is a floor. No line where no blocker or major was found.
+function laterRounds(runs, inRange) {
+  const seen = new Map();
+  let all = 0;
+  let later = 0;
+  for (const r of runs.filter((x) => x.step === 'clearing-review')) {
+    const series = r.pr ?? r.plan;
+    const key = JSON.stringify([r.repo, series]);
+    const place = series === undefined ? 1 : (seen.get(key) ?? 0) + 1;
+    seen.set(key, place);
+    const n = (r.findings?.blocker ?? 0) + (r.findings?.major ?? 0);
+    if (!inRange(r)) continue;
+    all += n;
+    if ((r.round ?? place) > 1) later += n;
+  }
+  return all ? [`clearing-review blockers and majors found after a first round: ${later} of ${all}`] : [];
+}
+
 // The per-step table a periodic review reads: runs, the spread of fresh runs, tokens, findings, escapes, and recall.
 // An escape counts on the step of the run it names, whatever that run's date and whether or not it was superseded.
 // Recall is field recall: the findings (every grade but nits) over those findings and the escapes, shown only when
-// a run of the step in range recorded its findings. It is a ceiling: a miss the next round finds is no escape.
+// a run of the step in range recorded its findings, and only once the log holds an escape at all: with none ever
+// logged it would read 1.00 for every step, which says nobody recorded a miss, not that there was none. It is a
+// ceiling: a miss the next round finds is no escape. The last line counts those, for the clearing review.
 export function table(file, { since, until } = {}) {
   for (const [k, v] of [['since', since], ['until', until]]) if (v !== undefined && !isDate(v)) throw new CostsError(`table: --${k} takes an ISO date`);
   const log = readLog(file);
@@ -433,6 +456,7 @@ export function table(file, { since, until } = {}) {
   const runs = liveRuns(log).filter(inRange);
   const escapes = live(log).filter((r) => r.kind === 'escape' && inRange(r));
   const stepOf = new Map(log.records.filter((r) => r.kind === 'run').map((r) => [r.id, r.step]));
+  const anyEscape = live(log).some((r) => r.kind === 'escape');
   const rows = [];
   for (const step of STEPS) {
     const mine = runs.filter((r) => r.step === step);
@@ -446,7 +470,7 @@ export function table(file, { since, until } = {}) {
     const findings = [...grades].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([g, n]) => (n === 0 ? `${g} 0` : `${g} ${num(n)} (${num(Math.round(tokens / n))} each)`)).join(', ') || '-';
     const found = [...grades].filter(([g]) => g !== 'nit').reduce((sum, [, n]) => sum + n, 0);
-    const recall = mine.some((r) => r.findings) && found + escaped ? (found / (found + escaped)).toFixed(2) : '-';
+    const recall = anyEscape && mine.some((r) => r.findings) && found + escaped ? (found / (found + escaped)).toFixed(2) : '-';
     rows.push(`| ${step} | ${mine.length} | ${fresh.length} | ${s ? num(s.min) : '-'} | ${s ? num(s.median) : '-'} | ${s ? num(s.max) : '-'} | ${num(tokens)} | ${findings} | ${escaped} | ${recall} |`);
   }
   const out = [
@@ -456,6 +480,7 @@ export function table(file, { since, until } = {}) {
     '',
     `total: ${runs.length} run${runs.length === 1 ? '' : 's'}, ${num(runs.reduce((sum, r) => sum + r.tokens, 0))} tokens, ${escapes.length} escape${escapes.length === 1 ? '' : 's'}`,
     `escapes with no linked run: ${escapes.filter((e) => !stepOf.has(e.run)).length}`,
+    ...laterRounds(liveRuns(log), inRange),
   ].join('\n');
   return { out, skipped: skippedOf(log) };
 }
