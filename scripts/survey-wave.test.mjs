@@ -49,7 +49,7 @@ test('the skill, the agent type and the settings hook say what the script and th
   assert.deepEqual(named.filter((v) => !verbs.includes(v)), []);
   // Each step of a run is there; the hook runs by itself.
   assert.deepEqual(verbs.filter((v) => !named.includes(v)), ['hook']);
-  for (const size of ['Send about 30 agents', 'before the first launch: 30 agents,', 'Wave 1 is 12 probes, 6 skeptics, 1 reader.', '"skeptics": 6,', 'Wave 2 is 7 probes, 3 skeptics, 1 reader.', 'at least two false claims per skeptic']) assert.ok(prose.includes(size), size);
+  for (const size of ['Send about 30 agents', 'before the first launch: 30 agents, about 5 million tokens, plus one small agent', 'Wave 1 is 12 probes, 6 skeptics, 1 reader.', '"skeptics": 6,', 'Wave 2 is 7 probes, 3 skeptics, 1 reader.', 'at least two false claims per skeptic', 'At least one mission comes from what nobody tried.']) assert.ok(prose.includes(size), size);
   const type = read('agents/survey-probe.md').split('\n---\n')[0];
   assert.match(type, /^omitClaudeMd: true$/m);
   assert.deepEqual(/^tools: (.*)$/m.exec(type)[1].split(', ').sort(), ['Bash', 'Glob', 'Grep', 'Read', 'WebFetch', 'WebSearch']);
