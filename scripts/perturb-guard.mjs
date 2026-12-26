@@ -31,7 +31,10 @@
 // - code run from a string: eval, bash -c and sh -c, node -e and other inline code, git submodule foreach, and
 //   scripts Claude writes;
 // - commands run by another: xargs git (and xargs with any writer), and gh api, which can merge or push;
-// - spellings bash expands that the parse reads literally: $'..' quoting and brace expansion ({main,});
+// - spellings bash expands that the parse reads literally: $'..' quoting, brace expansion ({main,}) and paths in a
+//   variable ($f; a path built by $(...) or backticks refuses);
+// - files written through a command's own output option that the guard does not model: git diff --output, git init
+//   --template (hooks copied in), rsync --remove-source-files (a source removed), tree -o and the like;
 // - moves the guard does not follow: pushd, popd, a bare cd and cd -;
 // - git commands that overwrite tracked protected files without naming them (checkout ., reset --hard, stash pop).
 //
@@ -366,9 +369,8 @@ function targets(toks) {
     if (cmd === 'mv') removes.push(...srcs);
   }
   if (cmd === 'rm') removes.push(...plain);
-  if (cmd === 'sed' && args.some((a) => /^-i/.test(a) || a.startsWith('--in-place')) && plain.length) {
-    writes.push(plain[plain.length - 1]);
-  }
+  // Every plain word, the script included (a script names no protected path), since sed -i edits each file.
+  if (cmd === 'sed' && args.some((a) => /^-i/.test(a) || a.startsWith('--in-place'))) writes.push(...plain);
   return { writes, removes, fills };
 }
 
@@ -425,7 +427,7 @@ function objectKind(sub, a) {
     return a.some((x, i) => /^(commit|tag)$/.test(x) && /^(-t|--type)$/.test(a[i - 1] ?? '') || /^(-t|--type=)(commit|tag)$/.test(x)) ? 'refuse' : null;
   }
   if (['commit', 'merge', 'pull', 'commit-tree'].includes(sub)) return 'scan';
-  if (sub === 'tag') return pos.length && !a.some((x) => /^(-l|--list|-d|--delete|-v|--verify)$/.test(x)) ? 'scan' : null;
+  if (sub === 'tag') return pos.length && !a.some((x) => /^(-l|--list|-d|--delete|-v|--verify|-n\d*|--column|--sort|--format|--(no-)?contains|--points-at|--(no-)?merged)(=|$)/.test(x)) ? 'scan' : null;
   if (sub === 'stash') return ['list', 'show', 'pop', 'apply', 'drop', 'clear', 'branch'].includes(pos[0]) ? null : 'scan';
   if (sub === 'notes') {
     const verb = pos.find((x) => ['list', 'add', 'copy', 'append', 'edit', 'show', 'merge', 'remove', 'prune', 'get-ref'].includes(x));
@@ -474,16 +476,20 @@ function checkPush(rest, repo) {
   const del = flags.includes('-d') || flags.includes('--delete');
   const def = defaultBranch(repo);
   const refspecs = pos.slice(1);
-  if (refspecs.length === 0) {
-    // With no refspec, config names what is pushed: a push refspec, a mirror, or a push.default that pushes more
-    // than the current branch to its own name. From any config file, ~/.gitconfig included.
+  // Config names what is pushed: with no refspec, a push refspec, a mirror, or a push.default that pushes more than
+  // the current branch to its own name; a push refspec also maps a refspec with no colon to its destination. From
+  // any config file, ~/.gitconfig included.
+  const none = refspecs.length === 0;
+  if (none || refspecs.some((r) => !r.includes(':'))) {
     for (const line of git(repo, 'config', '--get-regexp', '^(remote\\..*\\.(push|mirror)|push\\.default)$').split('\n')) {
       const [k, v = ''] = line.split(/\s+/);
       if (!k) continue;
-      if (k.endsWith('.push') || (k.endsWith('.mirror') && v === 'true') || (k === 'push.default' && !['simple', 'current', 'nothing'].includes(v))) {
-        refuse(`git push with ${k} ${v} in git config`, 'config, not the command, names what it pushes, so the guard cannot tell; give a refspec');
+      if (k.endsWith('.push') || (none && ((k.endsWith('.mirror') && v === 'true') || (k === 'push.default' && !['simple', 'current', 'nothing'].includes(v))))) {
+        refuse(`git push with ${k} ${v} in git config`, 'config, not the command, names where it pushes, so the guard cannot tell; give a refspec with a colon');
       }
     }
+  }
+  if (none) {
     if (!del && currentBranch(repo) === def) refuse(`git push on ${def}`, 'pushes to the default branch are off under /perturb');
     return;
   }
@@ -579,9 +585,11 @@ const isDir = (p) => { try { return statSync(p).isDirectory(); } catch { return 
 const MODELLED = new Set(['cd', 'gh', 'tee', 'cp', 'mv', 'rm', 'sed']);
 const READERS = new Set(['cat', 'head', 'tail', 'less', 'more', 'grep', 'egrep', 'fgrep', 'rg', 'wc', 'ls', 'stat',
   'file', 'diff', 'cmp', 'cksum', 'md5sum', 'sha1sum', 'sha256sum', 'sha512sum', 'readlink', 'realpath', 'basename',
-  'dirname', 'test', '[', '[[', 'echo', 'printf', 'jq', 'cygpath', 'du', 'tree', 'type', 'which', 'true', 'false', ':',
+  'dirname', 'test', '[', '[[', 'echo', 'printf', 'jq', 'cygpath', 'du', 'cut', 'type', 'which', 'true', 'false', ':',
   'source', '.', 'for', 'case', 'select']);
 // Interpreters run their first plain word as a script; running a protected script reads it.
+// Interpreter options whose value is the next word, not the script.
+const RUNNER_VALUED = /^(--import|--require|-r|--loader|--experimental-loader|-W|-X)$/;
 const RUNNERS = new Set(['node', 'bash', 'sh', 'python', 'python3', 'py', 'perl', 'ruby', 'deno', 'bun']);
 // find with an action works through every file under a folder it names, so one holding an existing protected file
 // refuses (the git dir aside: find never moves a push); rsync writes into its last folder, which may not hold one.
@@ -597,11 +605,13 @@ function unmodelled([cmd, ...rest], seen, rules) {
     return;
   }
   let skip = RUNNERS.has(cmd);
-  for (const a of rest) {
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (skip && RUNNER_VALUED.test(a)) { i++; continue; }
     if (skip && !a.startsWith('-')) { skip = false; continue; }
     const eq = /^-{0,2}[A-Za-z][\w-]*=(.+)$/.exec(a);
     for (const t of eq ? [eq[1]] : a.startsWith('-') ? [] : [a]) {
-      if (hit(hasGlob(t) ? globHits : found ? holdsProtected : isProtected, t, found || rules)) refuse(`${cmd} ${t}`, 'it names protected config, and the guard does not model what that command writes');
+      if (built(t) || hit(hasGlob(t) ? globHits : isProtected, t) || (found && hit(holdsProtected, t, found))) refuse(`${cmd} ${t}`, 'it names protected config, and the guard does not model what that command writes');
     }
   }
 }
@@ -613,6 +623,10 @@ function unmodelled([cmd, ...rest], seen, rules) {
 // A push or commit needs the one folder it runs in, cwds. A cd bash keeps, with no reserved word before it, while
 // every command before it in the call was a cd that moved, moves each folder to its target where that is a folder;
 // any other cd adds its targets, and a push or commit with more than one folder is refused.
+const DECLARES = new Set(['export', 'declare', 'typeset', 'local', 'readonly']);
+// A path built by a command substitution: the guard cannot tell where it points, as with $(git rev-parse --git-dir).
+const built = (t) => /\$\(|`/.test(t);
+
 function bash(command, start) {
   const rules = protectedRules(start);
   let cwds = [start];
@@ -622,6 +636,9 @@ function bash(command, start) {
   for (const toks of segments(command)) {
     if (readsHeredoc(toks)) continue;
     const { writes, removes, fills } = targets(toks);
+    for (const t of [...writes, ...removes, ...fills]) {
+      if (built(t)) refuse(`a write or removal at ${t}`, 'a command substitution builds the path, so the guard cannot tell where it points');
+    }
     for (const t of writes) {
       if (anyHit(hasGlob(t) ? globHits : isProtected, t)) refuse(`a write to ${t}`, 'it is protected config under /perturb');
     }
@@ -633,6 +650,9 @@ function bash(command, start) {
     }
     const w = words(toks);
     const [cmd, ...rest] = w;
+    // GIT_CONFIG_* sets git config (an alias, a push refspec) for the git after it, in this call or exported.
+    const env = [...w.assigns, ...(DECLARES.has(cmd) ? rest : [])].find((a) => /^GIT_CONFIG/.test(a));
+    if (env) refuse(`setting ${env.split('=')[0]}`, 'it sets git config the guard cannot read');
     if (cmd === 'cd' && !w.wrapped && toks.sep !== '|' && toks.sep !== '&') {
       const { d, unsure } = cdTarget(rest);
       const moved = cwds.map((c) => (d && isDir(toPath(d, c)) ? toPath(d, c) : c));
@@ -659,8 +679,6 @@ function bash(command, start) {
         if (CFG_KEYS.test(k.toLowerCase())) refuse(`git -c ${k}`, 'it changes where a push goes, adds an alias or moves the hooks, which the guard cannot follow');
       }
       if (opts.includes('--config-env')) refuse('git --config-env', 'it sets git config the guard cannot read');
-      const env = w.assigns.find((a) => /^GIT_CONFIG/.test(a));
-      if (env) refuse(`git after ${env.split('=')[0]}=`, 'it sets git config the guard cannot read');
       if (sub && isAlias(repo, sub)) refuse(`git ${sub}`, 'it is a git alias, so the guard cannot tell what it runs');
       if (sub === 'config' && configWrites(args)) refuse(`git config ${args.join(' ')}`, 'it writes git config, which can change where a push goes, add an alias or move the hooks');
       const kind = objectKind(sub, args);

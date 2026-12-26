@@ -513,6 +513,9 @@ test('git aliases refused: -c alias.*, --config-env, GIT_CONFIG_* and an alias s
   refused(bash('git -c includeIf.gitdir:~/.path=inc zz origin trunk'), 'includeIf');
   refused(bash('git --config-env=alias.p=X p origin trunk'), 'config-env');
   refused(bash('GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p origin trunk'), 'GIT_CONFIG');
+  refused(bash('export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push'), 'GIT_CONFIG');
+  refused(bash('GIT_CONFIG_COUNT=1; git status'), 'GIT_CONFIG');
+  allowed(bash('export GIT_PAGER=cat'));
   setCfg('alias.ci', 'commit');
   setCfg('alias.log', 'push origin trunk');
   try {
@@ -532,12 +535,19 @@ test('push target config refused: -c keys, and refspec-less pushes under such co
     try {
       refused(bash('git push'), 'remote.origin.push');
       refused(bash('git push origin'), 'remote.origin.push');
-      allowed(bash('git push origin feat'));
+      refused(bash('git push origin feat'), 'remote.origin.push');
+      allowed(bash('git push origin feat:feat'));
     } finally { unsetCfg('remote.origin.push'); }
     for (const v of ['matching', 'upstream', 'tracking']) {
       setCfg('push.default', v);
       try { refused(bash('git push'), 'push.default'); } finally { unsetCfg('push.default'); }
     }
+    // A push refspec in config also maps a refspec with no colon (clearing review of fac2cd3).
+    setCfg('remote.origin.push', 'refs/heads/feat:refs/heads/trunk');
+    try {
+      refused(bash('git push origin feat'), 'remote.origin.push');
+      allowed(bash('git push origin feat:feat'));
+    } finally { unsetCfg('remote.origin.push'); }
     setCfg('push.default', 'current');
     try { allowed(bash('git push')); } finally { unsetCfg('push.default'); }
   });
@@ -570,6 +580,7 @@ test('every commit or tag maker scanned or refused (c51)', () => {
   for (const c of ['git tag', 'git tag -l', 'git tag -d v1', 'git stash list', 'git stash pop', 'git notes list',
     'git rebase --abort', 'git cherry-pick --quit', 'git hash-object -w x']) allowed(bash(c));
   refused(bash('git status && git tag -a v1 -m clean'), 'after another command');
+  for (const c of ['git status && git tag --contains HEAD', 'git status && git tag -n5', 'git status && git tag --points-at HEAD']) allowed(bash(c));
   assert.deepEqual(readdirSync(TMP), []);
 });
 test('git dir, hooks, hooksPath and frames are protected (c32, c52)', () => {
@@ -582,6 +593,11 @@ test('git dir, hooks, hooksPath and frames are protected (c32, c52)', () => {
   refused(bash('echo "[remote \\"origin\\"]" >> .git/config'), 'protected');
   refused(bash('rm -rf .git/hooks'), 'protected');
   refused(bash('rm -rf ~/.claude/skills/frames'), 'protected');
+  // A path built by a substitution refuses (clearing review of fac2cd3).
+  refused(bash('cp x "$(git rev-parse --git-path hooks)/pre-commit"'), 'substitution');
+  refused(bash('echo x >> "$(git rev-parse --git-dir)/config"'), 'substitution');
+  refused(bash('echo x > `git rev-parse --git-dir`/config'), 'substitution');
+  allowed(bash('echo "$(git rev-parse --git-dir)" > out.txt'));
   allowed(run('Write', { file_path: join(gd, 'description') }));
   allowed(run('Write', { file_path: join(C, 'skills', 'frames-notes', 'a.md') }));
   setCfg('core.hooksPath', 'myhooks');
@@ -597,6 +613,8 @@ test('a command the guard does not model is refused when a word names protected 
     'touch ~/.claude/skills/frames/SKILL.md', 'chmod 000 ~/.claude/CLAUDE.md', 'mkdir -p ~/.claude/scripts/x',
     'echo x > "$USERPROFILE/.claude/settings.json"', 'echo x > ${USERPROFILE}/.claude/settings.json',
     'node x.mjs ~/.claude/settings.json', 'git checkout -- .claude/settings.json',
+    'sed -i s/a/b/ ~/.claude/settings.json a.txt', 'tree -o ~/.claude/settings.json',
+    'find . -maxdepth 0 -fprint .claude/settings.local.json',
     `git -C "${C}" restore settings.json`]) refused(bash(c), 'protected');
   mkdirSync(join(REPO, '.claude'), { recursive: true });
   writeFileSync(join(REPO, '.claude', 'settings.local.json'), '{}');
@@ -612,7 +630,8 @@ test('a command the guard does not model is refused when a word names protected 
   for (const c of ['cat ~/.claude/settings.json', 'ls ~/.claude', 'grep -r x ~/.claude', 'find ~/.claude -name "*.md"',
     'head -5 ~/.claude/CLAUDE.md', 'node ~/.claude/scripts/costs.mjs table', 'bash ~/.claude/scripts/commit-scan.sh .',
     'ln -sf a.txt b.txt', 'truncate -s0 b.txt', 'dd if=a.txt of=b.txt', 'rsync a.txt b.txt', 'touch b.txt',
-    'for f in ~/.claude/scripts/*; do echo "$f"; done', 'git checkout -- a.txt', `git -C "${C}" status`]) {
+    'for f in ~/.claude/scripts/*; do echo "$f"; done', 'node --import x ~/.claude/scripts/costs.mjs table',
+    'cut -d, -f1 ~/.claude/settings.json', 'sed -i s/a/b/ a.txt b.txt', 'git checkout -- a.txt', `git -C "${C}" status`]) {
     allowed(bash(c));
   }
   allowed(bash('git clean -fdx', { cwd: OTHER }));
