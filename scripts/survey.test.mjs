@@ -686,7 +686,7 @@ test('leaks watches a config folder that is a link, as in a dotfiles repository,
   const w = world(t);
   const linked = path.join(w.home, 'linked');
   fs.symlinkSync(path.join(w.home, '.claude'), linked, 'junction');
-  for (const d of [linked, path.join(w.home, '.claude')]) assert.equal(seenIn(bash(`cat ${posix(d)}/surveys/x/orders.json`), { config: linked }).length, 1, d);
+  for (const d of [linked, fs.realpathSync.native(linked)]) assert.equal(seenIn(bash(`cat ${posix(d)}/surveys/x/orders.json`), { config: linked }).length, 1, d);
 });
 
 test('leaks watches a repository named through a link under both its names', async (t) => {
@@ -697,7 +697,7 @@ test('leaks watches a repository named through a link under both its names', asy
   await w.run('wave', folder, w.json('w.json', aWave(['a', 'b'])), w.script);
   w.workflow('wf_1', w.back(['a', 'b']));
   await w.run('save', folder, 'wf_1');
-  w.agent('wf_1', 'probe:a', [bash(`cat ${posix(w.home)}/link/src/a.js`)]); w.agent('wf_1', 'probe:b', [bash(`cat ${posix(w.repo)}/src/a.js`)]);
+  w.agent('wf_1', 'probe:a', [bash(`cat ${posix(w.home)}/link/src/a.js`)]); w.agent('wf_1', 'probe:b', [bash(`cat ${posix(fs.realpathSync.native(w.repo))}/src/a.js`)]);
   assert.match((await w.run('leaks', folder)).out, /^probe:a \(wf_1\): saw.*\n.*\/link: Bash call.*\nprobe:b \(wf_1\): saw.*\n.*\/demo: Bash call/);
 });
 

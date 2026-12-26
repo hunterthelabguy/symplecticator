@@ -37,9 +37,11 @@ const expand = (p) => (/^~(?=[\\/]|$)/.test(p) ? path.join(home(), p.slice(2)) :
 const posix = (p) => p.replaceAll('\\', '/');
 // A path inside the repository, as git spells it.
 const bare = (p) => posix(p).replace(/\/+$/, '');
+// The system's own answer, which on Windows also spells out a shortened name (RUNNER~1), as git does.
+const realpath = fs.realpathSync.native;
 // Where a path leads through any links, as far as it exists.
 function real(p) {
-  try { return fs.realpathSync(p); } catch { return path.dirname(p) === p ? p : path.join(real(path.dirname(p)), path.basename(p)); }
+  try { return realpath(p); } catch { return path.dirname(p) === p ? p : path.join(real(path.dirname(p)), path.basename(p)); }
 }
 function readJson(file) {
   let text, value;
@@ -119,7 +121,7 @@ function checkWave(w, { hide, watch = [] }) {
 }
 
 // The .git folder a checkout and all its worktrees share.
-const shared = (dir) => { try { return fs.realpathSync(path.resolve(dir, git(dir, 'rev-parse', '--git-common-dir'))); } catch { return null; } };
+const shared = (dir) => { try { return realpath(path.resolve(dir, git(dir, 'rev-parse', '--git-common-dir'))); } catch { return null; } };
 
 function open(file) {
   const o = readJson(file ?? refuse('open takes the orders file'));
@@ -159,7 +161,7 @@ function copyModules(modules, repo, dir) {
     return false;
   } });
   for (const [from, copy] of links) {
-    const place = fs.existsSync(from) ? path.relative(fs.realpathSync(repo), fs.realpathSync(from)) : '..';
+    const place = fs.existsSync(from) ? path.relative(realpath(repo), realpath(from)) : '..';
     if (inside(place) && fs.existsSync(path.join(dir, place))) fs.symlinkSync(path.resolve(dir, place), copy, 'junction');
     else left.push(posix(path.relative(to, copy)));
   }
@@ -215,7 +217,7 @@ const look = (run, o) => o.waves.map((_, i) => {
 function launchable(run, o, to = '') {
   const w = o.waves.at(-1), file = path.join(root(), 'skills', 'survey', 'wave.workflow.js');
   let at = '', parts;
-  try { at = posix(path.relative(fs.realpathSync(path.join(root(), 'projects')), fs.realpathSync(to))); } catch { /* refused below */ }
+  try { at = posix(path.relative(realpath(path.join(root(), 'projects')), realpath(to))); } catch { /* refused below */ }
   if (at.split('/')[1] !== o.session || !/\/workflows\/scripts\/[^/]+\.js$/.test(at)) refuse(`"${to}" is not a script the Workflow tool saved in this run's session, ${o.session}, under ${posix(root())}/projects`);
   try { parts = fs.readFileSync(file, 'utf8').split('} = args'); } catch { refuse(`cannot read ${posix(file)}`); }
   if (parts.length !== 2) refuse(`${posix(file)} does not say "} = args" once`);
