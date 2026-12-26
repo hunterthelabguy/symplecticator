@@ -13,8 +13,8 @@
 // - git aliases (-c alias.*, an alias in config, GIT_CONFIG_* and --config-env), -c options that move a push or
 //   the hooks (remote.*.push, remote.*.mirror, push.default, branch.*.merge, core.hooksPath), and git config writes;
 // - git subcommands that make commits or tags from other commits, a patch or stdin (cherry-pick, revert, rebase,
-//   am, replace, filter-branch, fast-import, mktag, subtree, hash-object -t commit|tag, commit or notes -C/-c,
-//   commit-tree with no -m or -F); before every other one that makes a commit or tag (commit, merge, pull,
+//   am, replace, replay, filter-branch, fast-import, mktag, subtree, hash-object -t commit|tag, notes copy, commit
+//   or notes -C/-c, commit --squash/--fixup, commit-tree with no -m or -F); before every other one that makes a commit or tag (commit, merge, pull,
 //   commit-tree, tag, stash, notes) it runs commit-scan.sh beside it, on the parsed messages, any -F file and the
 //   raw command, and refuses git commit -F - (a message from stdin is not scanned);
 // - writes to or removal of protected paths by redirects, tee, cp, mv, rm, sed -i and git's tree writers, checked
@@ -34,7 +34,8 @@
 // - spellings bash expands that the parse reads literally: $'..' quoting, brace expansion ({main,}) and paths in a
 //   variable ($f; a path built by $(...) or backticks refuses);
 // - files written through a command's own output option that the guard does not model: git diff --output, git init
-//   --template (hooks copied in), rsync --remove-source-files (a source removed), tree -o and the like;
+//   --template (hooks copied in), rsync --remove-source-files (a source removed) and the like; archives unpacked
+//   into a folder (tar -C, unzip -d); and a path stuck to a short option (curl -o<path>);
 // - moves the guard does not follow: pushd, popd, a bare cd and cd -;
 // - git commands that overwrite tracked protected files without naming them (checkout ., reset --hard, stash pop).
 //
@@ -419,7 +420,7 @@ function configWrites(a) {
 // What a git subcommand does about commit and tag objects: 'scan' (it makes one from a message the guard can read,
 // or none), 'refuse' (it makes one from other commits, a patch or stdin, which the guard cannot read), or null.
 const REBUILDS = new Set(['cherry-pick', 'revert', 'rebase', 'am', 'replace', 'filter-branch', 'filter-repo',
-  'fast-import', 'mktag', 'subtree']);
+  'fast-import', 'mktag', 'subtree', 'replay']);
 function objectKind(sub, a) {
   const pos = a.filter((x) => !x.startsWith('-'));
   if (REBUILDS.has(sub)) return a.includes('--abort') || a.includes('--quit') ? null : 'refuse';
@@ -431,6 +432,7 @@ function objectKind(sub, a) {
   if (sub === 'stash') return ['list', 'show', 'pop', 'apply', 'drop', 'clear', 'branch'].includes(pos[0]) ? null : 'scan';
   if (sub === 'notes') {
     const verb = pos.find((x) => ['list', 'add', 'copy', 'append', 'edit', 'show', 'merge', 'remove', 'prune', 'get-ref'].includes(x));
+    if (verb === 'copy') return 'refuse';
     return !verb || ['list', 'show', 'get-ref'].includes(verb) ? null : 'scan';
   }
   return null;
@@ -516,15 +518,15 @@ const homeRe = (() => {
   return new RegExp(forms.map((f) => f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), WIN ? 'gi' : 'g');
 })();
 
-// The scan before a subcommand that makes a commit or tag (objectKind 'scan'). commit and notes -C and -c reuse a
-// message or note the guard cannot read, so they refuse; commit-tree with no -m or -F reads stdin.
+// The scan before a subcommand that makes a commit or tag (objectKind 'scan'). commit and notes -C and -c, and commit
+// --squash and --fixup, reuse a message or note the guard cannot read, so they refuse; commit-tree with no -m or -F reads stdin.
 function checkScan(sub, rest, repo, command) {
   const msgs = [];
   let file = null;
   const reuses = sub === 'commit' || sub === 'notes';
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
-    if (reuses && /^--re[ue]/.test(a)) refuse(`git ${sub} ${a}`, 'it reuses a message the guard cannot scan; use -m or -F <file>');
+    if (reuses && /^--(re[ue]|squash|fixup)/.test(a)) refuse(`git ${sub} ${a}`, 'it reuses a message the guard cannot scan; use -m or -F <file>');
     if (a === '--message') msgs.push(rest[++i] ?? '');
     else if (a.startsWith('--message=')) msgs.push(a.slice(10));
     else if (/^--file?$/.test(a)) file = rest[++i] ?? ''; // git takes --fil for --file
