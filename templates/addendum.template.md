@@ -39,8 +39,8 @@ Changing facts live here so the charter stays short.
 - `/build`: execute an approved plan as a task graph, ending at a draft PR;
   `/build overnight` runs it unattended when enabled above.
 - `/perturb`: wide latitude on a showcase branch to mine, behind a guard hook.
-- `/grade`: score a step on a fixture with a known key, a handoff cold
-  start, or the term's free counts.
+- `/survey`: about 30 agents look for what nobody knew to ask about; a report.
+- `/grade`: score a step on a fixture, a handoff, or the term's free counts.
 
 <!-- Drop the section if no focus threads were named. -->
 ## Focus threads (at most 3)

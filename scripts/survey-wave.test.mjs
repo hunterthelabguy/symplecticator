@@ -4,6 +4,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const file = fs.readFileSync(new URL('../skills/survey/wave.workflow.js', import.meta.url), 'utf8');
 const source = file.replace('export const meta', 'const meta');
@@ -36,6 +38,26 @@ async function wave(args, answers = {}) {
   const out = await new Script('args', 'agent', 'parallel', 'log', source)(all, agent, (fs) => Promise.all(fs.map(settle)), () => {});
   return { out, calls, of: (role) => calls.filter((c) => c.role === role) };
 }
+
+test('the skill, the agent type and the settings hook say what the script and the spec do', () => {
+  const at = (p) => new URL(`../${p}`, import.meta.url);
+  const read = (p) => fs.readFileSync(at(p), 'utf8').replaceAll('\r\n', '\n');
+  const verbs = /use one of (.*)/.exec(spawnSync(process.execPath, [fileURLToPath(at('scripts/survey.mjs'))], { encoding: 'utf8' }).stderr)[1].split(', ');
+  const skill = read('skills/survey/SKILL.md'), prose = skill.replace(/\s+/g, ' ');
+  assert.match(skill.split('\n---\n')[0], /^disable-model-invocation: true$/m);
+  const named = [...prose.matchAll(/`S (\S+?)[ `]/g)].map((m) => m[1]);
+  assert.deepEqual(named.filter((v) => !verbs.includes(v)), []);
+  // Each step of a run is there; the hook runs by itself.
+  assert.deepEqual(verbs.filter((v) => !named.includes(v)), ['hook']);
+  for (const size of ['Send about 30 agents', 'before the first launch: 30 agents,', 'Wave 1 is 12 probes, 6 skeptics, 1 reader.', '"skeptics": 6,', 'Wave 2 is 7 probes, 3 skeptics, 1 reader.', 'at least two false claims per skeptic']) assert.ok(prose.includes(size), size);
+  const type = read('agents/survey-probe.md').split('\n---\n')[0];
+  assert.match(type, /^omitClaudeMd: true$/m);
+  assert.deepEqual(/^tools: (.*)$/m.exec(type)[1].split(', ').sort(), ['Bash', 'Glob', 'Grep', 'Read', 'WebFetch', 'WebSearch']);
+  // templates/ is never installed, so a suite run from ~/.claude leaves this last part out.
+  if (!fs.existsSync(at('templates/'))) return;
+  const hooks = JSON.parse(read('templates/settings.template.json')).hooks.SessionStart.filter((h) => h.matcher === 'compact|resume').flatMap((h) => h.hooks.map((x) => x.command));
+  assert.ok(hooks.includes('node ~/.claude/scripts/survey.mjs hook'));
+});
 
 test('a wave starts one agent per mission and skeptic, one reader and a spotter if asked; each answers in a fixed form, and probes use the given type', async () => {
   const { calls } = await wave({ probeType: 'survey-probe', spotter: true });

@@ -21,7 +21,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const EM_DASH = String.fromCharCode(0x2014);
 const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 // Claude Code's own commands the prose may name; any other /name must be a skill or command of this repository.
-const BUILT_IN = new Set(['clear', 'compact', 'usage', 'verify']);
+const BUILT_IN = new Set(['add-dir', 'clear', 'compact', 'usage', 'verify']);
 
 const SETUP = '.claude/skills/setup-config/SKILL.md';
 const CHARTER = 'templates/charter.template.md';
@@ -50,6 +50,7 @@ function frontmatter(text) {
 }
 const skillNames = (t) => [...t.keys()].map((p) => /^skills\/([^/]+)\/SKILL\.md$/.exec(p)?.[1]).filter(Boolean);
 const commandNames = (t) => [...t.keys()].map((p) => /^commands\/([^/]+)\.md$/.exec(p)?.[1]).filter(Boolean);
+const agentNames = (t) => [...t.keys()].map((p) => /^agents\/([^/]+)\.md$/.exec(p)?.[1]).filter(Boolean);
 const localSkillNames = (t) => [...t.keys()].map((p) => /^\.claude\/skills\/([^/]+)\/SKILL\.md$/.exec(p)?.[1]).filter(Boolean);
 
 // ---- the checks: each returns its problems, and may add notes
@@ -144,18 +145,18 @@ function commands(t) {
   return [...new Set(out)];
 }
 
-// The README's "What you get" table has a row for every skill and command.
+// The README's "What you get" table has a row for every skill, command and agent type.
 function readmeTable(t) {
   const out = [];
   const table = section(t.get('README.md') ?? '', /^## What you get/, /^## (?!What you get)/);
   if (table === null) return ['README.md: no "What you get" section'];
   const cells = table.split('\n').filter((l) => l.startsWith('|')).map((l) => l.split('|')[1] ?? '');
   const named = new Set(cells.flatMap((c) => [...c.matchAll(/`\/?([a-z][a-z-]*)`/g)].map((m) => m[1])));
-  for (const n of [...skillNames(t), ...commandNames(t)]) {
+  const real = new Set([...skillNames(t), ...commandNames(t), ...agentNames(t)]);
+  for (const n of real) {
     if (!named.has(n)) out.push(`README.md's "What you get" table has no row for ${n}`);
   }
-  const real = new Set([...skillNames(t), ...commandNames(t)]);
-  for (const n of named) if (!real.has(n)) out.push(`README.md's "What you get" table names ${n}, which is no skill or command here`);
+  for (const n of named) if (!real.has(n)) out.push(`README.md's "What you get" table names ${n}, which is no skill, command or agent type here`);
   return out;
 }
 
@@ -232,7 +233,8 @@ function licenses(t) {
   return [...new Set(out)];
 }
 
-// A skill is found by its folder, so its name is the folder's.
+// A skill is found by its folder, so its name is the folder's; an agent type is started by its name, so its
+// file carries the same one.
 function names(t) {
   const out = [];
   for (const [dir, list] of [['skills', skillNames(t)], ['.claude/skills', localSkillNames(t)]]) {
@@ -242,6 +244,7 @@ function names(t) {
       else if (m[1].trim() !== n) out.push(`${dir}/${n}/SKILL.md is named ${m[1].trim()} in its frontmatter`);
     }
   }
+  for (const n of agentNames(t)) if (!new RegExp(`^name: ${n}\\s*$`, 'm').test(frontmatter(t.get(`agents/${n}.md`)))) out.push(`agents/${n}.md is not named ${n} in its frontmatter`);
   return out;
 }
 
@@ -266,7 +269,7 @@ function guardTools(t) {
 }
 
 // setup's update mode keeps every file that runs a script in step with scripts/: a skill or command that names
-// a script by its installed path is on that list.
+// a script by its installed path is on that list, and so is every agent type, which only a skill here starts.
 function moveTogether(t) {
   const out = [];
   const rule = /`\*-examples\.md` files[\s\S]*?move together/.exec(t.get(SETUP) ?? '');
@@ -277,6 +280,7 @@ function moveTogether(t) {
       out.push(`${p} runs a script under ~/.claude/scripts, and ${SETUP}'s "move together" rule does not name ${unit}`);
     }
   }
+  for (const n of agentNames(t)) if (!rule[0].includes(`\`agents/${n}.md\``)) out.push(`${SETUP}'s "move together" rule does not name agents/${n}.md`);
   return out;
 }
 
@@ -293,13 +297,13 @@ export const CHECKS = [
   ['cited examples exist', examples],
   ['named scripts exist', scripts],
   ['named slash commands exist', commands],
-  ['the README table lists every skill and command', readmeTable],
+  ['the README table lists every skill, command and agent type', readmeTable],
   ['user-only skills are listed in the addendum', userOnly],
   ['cited floor items exist', floor],
   ['no em dash', emDash],
   ['repeated numbers agree, and templates fit their caps', numbers],
   ['licenses pointed to exist', licenses],
-  ['skill names match their folders', names],
+  ['skills are named as their folders, and agent types as their files', names],
   ["the guard's tool list matches /perturb's text", guardTools],
   ['files that run scripts move with scripts/', moveTogether],
 ];

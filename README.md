@@ -1,8 +1,8 @@
 # The Symplecticator
 
 [![test](https://github.com/hunterthelabguy/symplecticator/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/hunterthelabguy/symplecticator/actions/workflows/test.yml)
-(the scripts' ten test suites on Ubuntu and macOS, and the two guard
-suites, the costs suite and the grade suite also on Windows; the skills are
+(the scripts' twelve test suites on Ubuntu and macOS, and the two guard
+suites and the costs, grade and survey suites also on Windows; the skills are
 prose, and an audit checks what they name against the files, not what they
 ask for)
 
@@ -96,7 +96,7 @@ The scripts need bash (Git Bash on Windows, which Claude Code uses anyway),
 git 2.38 or later, and ssh for SSH remotes; their pull-request checks also
 need the GitHub CLI (`gh`), signed in. Setup checks git and `gh`, and runs
 the scripts' tests on your machine. The ledger and costs scripts need Node
-18.13 or later, and `/perturb`'s guard and the grader need Node too
+18.13 or later, and `/perturb`'s guard, the grader and `/survey` need Node too
 (setup checks for it); everything else works without Node, the cost gate
 included, by hand.
 
@@ -151,12 +151,15 @@ head.
 | `writing-plans` | Turns an approved spec into a task plan, then builds its first tasks in a scratch copy to find what reading misses (the executing critique). |
 | `/build` | Executes a plan as a task graph ending in a draft pull request, with a resume block for the next session in its body; `/build overnight` runs it unattended once enabled. |
 | `/perturb` | Works with wide latitude toward an ambitious result on a showcase branch you mine; a hook lets through only the tools it can check and refuses default-branch and force pushes, merges, config writes, agents and the other shells. Needs node. |
+| `/survey` | Sends about 30 agents over a repository to find what nobody knew to ask about: probes that differ in method, skeptics who check the claims, a reader who says what was not tried, then a second wave there. Ends in a report. Needs node. |
+| `survey-probe` (`agents/`) | The agent type `/survey`'s probes run as. It can read, search, run commands and look things up on the web, and it is started without your charter, so a probe judges the code and not your habits. |
 | `brief` | How to write the prompt for a subagent: the assumption that would ruin the result, where to look, what is open to challenge, what counts as done. Fires on its own before a prompt written from scratch. |
 | `frames` | Generators and checks for the 0 to 2 bets that end a task's report. |
 | Ground truth (`scripts/`) | `ground-truth.sh` prints what is true in your repos right now, read from git and GitHub: pushed or not, merged or not, open pull requests with their CI and clearing-review verdicts. `/handoff` writes its block from it, and the next session runs it first. `/build`'s Stop hook and the optional resume hook rely on the same facts. `commit-scan.sh` refuses a `/perturb` commit that holds a value from your untracked scan list. |
 | Ledger (`scripts/`) | `ledger.mjs` keeps a decision ledger small. An index file beside `LEDGER.md` holds each ruling's status and the open items. The script checks that the two agree, reserves the next ruling number, settles rounds whose pull request has merged, and moves settled rulings to `LEDGER_SETTLED.md` with their text unchanged. `/handoff` runs its check once a ledger has an index: to give yours one, run `node ~/.claude/scripts/ledger.mjs init <prefix>` in the folder that holds `LEDGER.md`, where the prefix is the capital letter or letters your ruling numbers start with (`L` for `L12`). `init` marks every row `unclassified`; the index it writes says what each status means, and you set them by hand. It needs Node 18.13 or later. |
 | Costs (`scripts/`) | `costs.mjs` keeps a log of agent runs in `~/.claude/COSTS.jsonl`, one record per line. `add` validates a record, appends it and commits the log alone; `check` validates the whole log; `similar <step>` prints what that step cost before, which the cost gate quotes; `table` prints runs, tokens, findings and escapes per step for your term review. It only ever appends, so a failed write cannot empty the log. It needs Node 18.13 or later; with no Node, a record is one line of JSON you append by hand from bash or PowerShell 7. "Cost records" below shows the format. |
 | Mistake log (`scripts/`) | `mistakes.mjs log` adds one line when Claude corrects a mistake of its own: what it assumed, what was true, how it found out. Each session has its own small file in `~/.claude/mistakes/`, which belongs in no repository. `show` prints those lines, then signs of rework nobody logged, read from the transcript: stopped tasks, failed calls, near-identical commands, files edited over and over. `/reflect` starts from it, because compaction can drop a mistake that was made and fixed. It needs Node 18.13 or later. |
+| Survey records (`scripts/`) | `survey.mjs` keeps a `/survey` run on disk so nothing rests on the session's memory: the orders, each wave's results in full, what a probe saw that it should not have, and a map in `~/.claude/coverage/` of what was checked, how and at which commit. |
 | `tdd` | Test-first reference: where tests go, anti-patterns, how thick tests should be. |
 | `diagnosing-bugs` | A feedback-loop-first method for hard bugs. |
 | `verification-before-completion` | No claim of "done" or "passing" without a fresh run. |
@@ -343,8 +346,8 @@ own `CLAUDE.md` for these, and ask when one is missing:
 
 ## Layout
 
-`PRIMER.md` is the required reading. `skills/`, `commands/`, `scripts/` and
-`grading/` (the grader's fixtures) are copied into `~/.claude` by setup;
+`PRIMER.md` is the required reading. `skills/`, `commands/`, `agents/`,
+`scripts/` and `grading/` (the grader's fixtures) are copied into `~/.claude` by setup;
 `templates/` holds the charter, addendum and settings templates setup fills
 in; `.claude/skills/setup-config/` is the setup skill itself, available only
 while Claude Code is open in this folder.

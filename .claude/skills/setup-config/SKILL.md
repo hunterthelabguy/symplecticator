@@ -12,8 +12,8 @@ Arguments: $ARGUMENTS
 You are installing a shared Claude Code config for a new adopter: anyone
 who uses Claude Code for coding (the primer's examples come from
 computational physics). This repo is the source: `PRIMER.md`, `skills/`,
-`commands/`, `scripts/`, `grading/` and `templates/`. The install target is
-`~/.claude` (`%USERPROFILE%\.claude` on Windows).
+`commands/`, `agents/`, `scripts/`, `grading/` and `templates/`. The install
+target is `~/.claude` (`%USERPROFILE%\.claude` on Windows).
 
 The adopter may be new to coding agents, or wary of sharing personal
 details. Explain each choice in one or two plain sentences, say what it
@@ -28,9 +28,9 @@ anything you write for them or into their files.
 - Backups: before modifying any file (`LEDGER.md` and `settings.json`
   included), copy it to `~/.claude/setup-backups/<YYYY-MM-DD>/<its path
   relative to ~/.claude>`. If that date folder already exists, use
-  `<YYYY-MM-DD>-2`, then `-3`. Never back up inside `skills/` or `commands/`:
-  a copied skill folder would load as a second skill. Replacing a folder
-  means: move the old folder to its backup path, then copy the new one in.
+  `<YYYY-MM-DD>-2`, then `-3`. Never back up inside `skills/`,
+  `commands/` or `agents/`: a copied skill folder would load as a second
+  skill. Replacing a folder means: move the old folder to its backup path, then copy the new one in.
   Never delete anything.
 - Do not change global git config, SSH config, or anything outside
   `~/.claude` without a separate yes.
@@ -52,13 +52,13 @@ anything you write for them or into their files.
 Without asking, find out and report in a few lines:
 - the OS and shell;
 - whether `~/.claude` exists and what it holds (`CLAUDE.md`,
-  `settings.json`, `LEDGER.md`, and any names in `skills/`, `commands/` or
-  `scripts/` that collide with this repo's);
+  `settings.json`, `LEDGER.md`, and any names in `skills/`, `commands/`,
+  `agents/` or `scripts/` that collide with this repo's);
 - `git config --global user.name` and `user.email`;
 - `git --version` (the ground-truth script needs 2.38 or later) and
   whether the GitHub CLI is installed and signed in (`gh auth status`);
 - `node --version`: `/perturb`'s guard runs on node, and without it every
-  tool call under `/perturb` is refused;
+  tool call under `/perturb` is refused; `/survey` cannot run without it;
 - whether `~/.claude` is itself a git repo:
   `git -C ~/.claude rev-parse --show-prefix` succeeds and prints an empty
   line (a repo at a parent such as `~` does not count);
@@ -76,11 +76,11 @@ Skip the reading and the interview.
    `~/.claude/setup-backups/baseline/`).
 2. Find upstream changes and local edits:
    - With git: upstream changes are `git diff <sha> HEAD -- skills commands
-     scripts grading templates`; local edits are what is installed against
-     the installed-from version (`git show <sha>:<path>`).
+     agents scripts grading templates`; local edits are what is installed
+     against the installed-from version (`git show <sha>:<path>`).
    - Without git: upstream changes are the baseline (`skills/`,
-     `commands/`, `scripts/`, `grading/` and `templates/`) against the
-     current source; local edits are what is installed against the
+     `commands/`, `agents/`, `scripts/`, `grading/` and `templates/`)
+     against the current source; local edits are what is installed against the
      baseline.
 3. Sort every path into one group:
    - **add:** new upstream and absent locally (present locally: conflict);
@@ -99,17 +99,20 @@ Skip the reading and the interview.
    `/reflect` curates them, so report upstream changes only (a new one is an
    add). Paths under "Kept local" are skipped. `skills/build`,
    `skills/perturb`, `commands/handoff.md`, `commands/reflect.md`,
-   `commands/grade.md`, `grading/` and `scripts/` move together:
-   `/build`'s Stop hook, `/perturb`'s guard, `/handoff`, `/reflect` and
-   `/grade` run those scripts, so never install any of them at a version
-   whose scripts are missing or kept at an older version. Changes in
-   `templates/` are
-   reported, never applied: the charter and addendum belong to the adopter
-   now. Four exceptions are offered, each with a yes: a new settings hook,
-   merged as in step 8.5; the secret-file deny rules, explained as in Round 4
-   and merged as in step 8.5; an empty `~/.claude/COSTS.jsonl` where the cost
-   gate is on and none exists (the costs script records runs and escapes
-   there; an existing `COSTS.md` is left as it is, as the archive), with,
+   `commands/grade.md`, `skills/survey`, `agents/survey-probe.md`,
+   `grading/` and `scripts/` move together: `/build`'s Stop hook,
+   `/perturb`'s guard, `/handoff`, `/reflect`, `/grade` and `/survey` run
+   those scripts, and `/survey`'s probes are that agent type, so never
+   install any of them at a version whose scripts are missing or kept at an
+   older version. Changes in
+   `templates/` are reported, never applied: the charter and addendum belong
+   to the adopter now. Four exceptions are offered, each with a yes: a new
+   settings hook, merged as in step 8.5, only the commands not there yet and
+   into the entry they belong to (the `/survey` one only where Node and
+   `scripts/survey.mjs` are installed); the secret-file deny rules, explained
+   as in Round 4 and merged as in step 8.5; an empty `~/.claude/COSTS.jsonl`
+   where the cost gate is on and none exists (the costs script records runs
+   and escapes there; an existing `COSTS.md` is left as it is, as the archive), with,
    if `~/.claude` is a git repository whose `.gitignore` is a whitelist,
    the line `!/COSTS.jsonl` added to it, since otherwise every record ends
    "appended, not committed"; and, when `~/.claude/scan-patterns.local` is
@@ -129,7 +132,7 @@ Skip the reading and the interview.
    `setup-source.md`. With git, record the new commit. Without git, refresh
    the baseline: move `setup-backups/baseline/` into this run's backup
    folder, then copy the current source's `skills/`, `commands/`,
-   `scripts/`, `grading/` and `templates/` in its place. Otherwise the
+   `agents/`, `scripts/`, `grading/` and `templates/` in its place. Otherwise the
    next update misreads accepted changes as conflicts. Run the step 10
    checks that apply, and stop.
 
@@ -325,8 +328,10 @@ Explain each, then ask:
   resumed, Claude's memory of it is a summary, and a summary can be wrong
   about what was pushed or merged. With this on, Claude is told at that
   moment to run the ground-truth script on the repos the session touched and
-  report where it contradicts what it remembers. It costs one short script
-  run per resume. Recommended: on.
+  report where it contradicts what it remembers. A second line in the same
+  hook, left out where Node or `scripts/survey.mjs` is not installed, points a
+  session back to its open `/survey` run, and says nothing in any other. They
+  cost one short script run each per resume. Recommended: on.
 - **Secret files (deny rules).** With these on, Claude's file tools refuse to
   read or edit `.env`, `.env.local`, `.env.*.local`, `.dev.vars` and `*.pem`
   files anywhere under your home folder; `.env.example` stays readable. Ask
@@ -354,7 +359,8 @@ Explain each, then ask:
   yet set up is "no". If wanted, say what that separate task starts with: a
   whitelist `.gitignore` that ignores everything (`/*`) and un-ignores only
   the hand-written files (`CLAUDE.md`, `PERSONAL-ADDENDUM.md`, `LEDGER.md`,
-  `COSTS.jsonl`, `settings.json`, `skills/`, `commands/`, `scripts/`). Why:
+  `COSTS.jsonl`, `settings.json`, `skills/`, `commands/`, `agents/`,
+  `scripts/`). Why:
   `~/.claude` also holds transcripts (`projects/`), session state and
   possibly credentials, and a whitelist is what keeps them out of history
   for good.
@@ -372,9 +378,10 @@ Ask these in one batch, so every draft shown in step 9 is final:
   backup.
 - For each settings key this setup would set that already exists with a
   different value: show old against new; the adopter picks.
-- For each collision in `skills/`, `commands/` or `scripts/`: replace (after
-  a backup) or keep theirs. `skills/build`, `skills/perturb`,
-  `commands/handoff.md` and `scripts/` are replaced or kept together (see
+- For each collision in `skills/`, `commands/`, `agents/` or `scripts/`:
+  replace (after a backup) or keep theirs. `skills/build`, `skills/perturb`,
+  `commands/handoff.md`, `skills/survey`, `agents/survey-probe.md` and
+  `scripts/` are replaced or kept together (see
   `update` mode). A kept one goes on the addendum's "Kept local" list. For a
   kept skill or command, name what in the charter, addendum or other skills
   refers to it, and adjust or drop those lines in the drafts (for example,
@@ -445,8 +452,10 @@ Build everything in the scratch location first (see the rules):
    existing `~/.claude/settings.json` per step 7. Write `cleanupPeriodDays` as
    a number; `promptCacheTtl` only if they chose one; `attribution` with
    empty strings only if the trailer is off; `hooks` (the resume check) only
-   if they chose it, appended to any `SessionStart` hooks already there,
-   never replacing one; `permissions.deny` only if they chose the secret-file
+   if they chose it, without its `survey.mjs` line unless Node is installed
+   and so is `scripts/survey.mjs`, which a kept `scripts/` may lack (the line
+   would fail at every resume), appended to any `SessionStart` hooks already
+   there, never replacing one; `permissions.deny` only if they chose the secret-file
    rules, each rule appended to any `deny` list already there unless it is
    already in it, and every other `permissions` key left as it is; `autoMode`
    only if they use auto mode. To fill an
@@ -459,12 +468,13 @@ Build everything in the scratch location first (see the rules):
    `home path<TAB>(C:\\Users\\|/Users/|/home/)jdoe`, which matches
    `C:\Users\jdoe`, its forward-slash form and `/home/jdoe` in any case.
 7. **Copy plan:** all of `skills/*` into `~/.claude/skills/`, `commands/*`
-   into `~/.claude/commands/`, `scripts/*` into `~/.claude/scripts/` and
+   into `~/.claude/commands/`, `agents/*` into `~/.claude/agents/`,
+   `scripts/*` into `~/.claude/scripts/` and
    `grading/*` into `~/.claude/grading/`, minus the kept collisions.
 8. **Source record:** `~/.claude/setup-source.md` with the date, this
    source's commit (or "no git"), and every installed path
    (`scan-patterns.local` among them, if written). Without git,
-   also copy this source's `skills/`, `commands/`, `scripts/`, `grading/`
+   also copy this source's `skills/`, `commands/`, `agents/`, `scripts/`, `grading/`
    and `templates/` to `~/.claude/setup-backups/baseline/` for `update`
    to compare against; it is raw source, so it holds template markers,
    and it is not the adopter's backup.
@@ -499,8 +509,8 @@ is the pass, so say so to the adopter.
   `Select-String -Path <files> -Pattern ([string][char]0x2014)`; nothing found.
 - **No private values**, if the adopter gave any: write each value, and each
   word of a multi-word value, one per line to a temporary file; run
-  `grep -rliF -f <tmpfile> <written files> ~/.claude/skills ~/.claude/commands ~/.claude/scripts`,
-  or `Get-ChildItem -Recurse -File <written files>,"$env:USERPROFILE\.claude\skills","$env:USERPROFILE\.claude\commands","$env:USERPROFILE\.claude\scripts" | Select-String -SimpleMatch -Pattern (Get-Content <tmpfile>) -List`;
+  `grep -rliF -f <tmpfile> <written files> ~/.claude/skills ~/.claude/commands ~/.claude/agents ~/.claude/scripts`,
+  or `Get-ChildItem -Recurse -File <written files>,"$env:USERPROFILE\.claude\skills","$env:USERPROFILE\.claude\commands","$env:USERPROFILE\.claude\agents","$env:USERPROFILE\.claude\scripts" | Select-String -SimpleMatch -Pattern (Get-Content <tmpfile>) -List`;
   delete the temporary file; report only the file names that matched, or
   "not found", never the values.
 - **Scan list**, if written, and only if `~/.claude` is itself a git
@@ -560,6 +570,11 @@ is the pass, so say so to the adopter.
   `node --test ~/.claude/scripts/mistakes.test.mjs` must pass every test.
   Without Node, drop the charter's "Mistake log" bullet and say that
   `/reflect` then works from memory.
+- **The survey records work on this machine:** with Node,
+  `node --test ~/.claude/scripts/survey.test.mjs` and
+  `node --test ~/.claude/scripts/survey-wave.test.mjs` must pass every test.
+  Without Node, or without `scripts/survey.mjs`, `/survey` cannot run; say so,
+  and check that no hook in `settings.json` names `survey.mjs`.
 - **Fixtures from history**, in full setup only (`update` skips it):
   offer once, with Node, to mint grading fixtures from one repository the
   adopter names, a local clone with merged pull requests and tests:
@@ -572,7 +587,7 @@ is the pass, so say so to the adopter.
   in the background.
 
 A running session does not reload skills. Ask the adopter to open a new
-session and check that the skills appear.
+session and check that the skills appear, and the `survey-probe` agent type.
 
 If they chose the secret-file rules, the same new session proves them, since
 a rule that never matches fails silently. Have the adopter make a new folder
