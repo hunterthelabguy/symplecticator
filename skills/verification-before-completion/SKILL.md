@@ -54,6 +54,7 @@ Five ways a run misreports itself:
 | Build succeeds | build command, exit 0 | lint passing |
 | Bug fixed | the original symptom's loop now green | code changed |
 | Regression test works | pass, revert fix, fail, restore, pass | one green run |
+| User-visible change works | the app run and the changed path driven, by the repo's app check or `/verify` | tests and types passing |
 | Subagent finished | the diff shows the change; checks re-run | its report says done |
 | Requirements met | each spec or plan item checked off against the diff | tests passing |
 | Deployed | the live URL serves the change | the deploy command exited 0 |

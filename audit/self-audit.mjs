@@ -21,7 +21,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const EM_DASH = String.fromCharCode(0x2014);
 const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 // Claude Code's own commands the prose may name; any other /name must be a skill or command of this repository.
-const BUILT_IN = new Set(['clear', 'compact', 'usage']);
+const BUILT_IN = new Set(['clear', 'compact', 'usage', 'verify']);
 
 const SETUP = '.claude/skills/setup-config/SKILL.md';
 const CHARTER = 'templates/charter.template.md';
