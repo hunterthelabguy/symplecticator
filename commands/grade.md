@@ -134,7 +134,10 @@ No agents. Run, in order, with `--since` when given:
 Show both tables (the grader's has a line per fixture and per `--without`
 arm: an arm's recall beside its fixture's plain line is what the examples
 left out were worth) and the uncited examples (retirement candidates for
-`/reflect`, never retired here). Field recall is a ceiling: a round that
+`/reflect`, never retired here). Field recall shows `-` until the log holds
+an escape: with none ever recorded, 1.00 would only say nobody recorded
+one. The line under the table counts the blockers and majors clearing
+reviews found after a first round. Field recall is a ceiling: a round that
 misses what the next round finds is never recorded as an escape, so read
 it beside the fixtures' recall, never alone. An escape counts on its run's
 step whatever that run's date, and on a run that recorded no findings, so
