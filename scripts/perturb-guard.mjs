@@ -4,21 +4,40 @@
 // invocation to the end of that session. It lets through a named list of safe tools and refuses every other tool, MCP
 // tools included (exit 2, reason on stderr). Of the safe tools, Edit, MultiEdit, Write and NotebookEdit are refused
 // on a protected path, Skill runs only frames, the browser's computer tool only takes screenshots, and Bash is
-// parsed: it refuses pushes to the default branch, force pushes, --all, --mirror, glob refspecs and push options it
-// does not know, gh pr merge, deleting a remote branch outside showcase/, writes to or removal of the owner's
-// protected config (checked in the starting folder and every folder a cd names), git commit -F - (a
-// message from stdin is not scanned), a git commit or push after any command but a cd bash keeps (top level, ended by
-// &&, ; or a newline) in the same call, a substitution's command included (the scan reads the repo before the call
-// runs), a push or commit after a cd the guard cannot place or where git cannot answer, and a call with a quote or
-// substitution left open.
-// Paths compare in both their written and their real spelling (8.3 names, junctions and symlinks resolved). Before
-// every other git commit it runs commit-scan.sh beside it, on the parsed messages, any -F file and the raw command.
-// It is a tripwire, not a sandbox: a script Claude writes can still push or write anywhere.
+// parsed. Protected paths: the owner's config under ~/.claude (frames included), each checkout's .claude settings,
+// the working repo's git config and hooks folder (core.hooksPath followed), and any repo's .git/config and
+// .git/hooks. In Bash it refuses:
+// - pushes to the default branch, force pushes, --all, --mirror, glob refspecs and push options it does not know,
+//   and a push with no refspec when git config (any file) sets a push refspec, a mirror or a wider push.default;
+// - gh pr merge, and deleting a remote branch outside showcase/;
+// - git aliases (-c alias.*, an alias in config, GIT_CONFIG_* and --config-env), -c options that move a push or
+//   the hooks (remote.*.push, remote.*.mirror, push.default, branch.*.merge, core.hooksPath), and git config writes;
+// - git subcommands that make commits or tags from other commits, a patch or stdin (cherry-pick, revert, rebase,
+//   am, replace, filter-branch, fast-import, mktag, subtree, hash-object -t commit|tag, commit or notes -C/-c,
+//   commit-tree with no -m or -F); before every other one that makes a commit or tag (commit, merge, pull,
+//   commit-tree, tag, stash, notes) it runs commit-scan.sh beside it, on the parsed messages, any -F file and the
+//   raw command, and refuses git commit -F - (a message from stdin is not scanned);
+// - writes to or removal of protected paths by redirects, tee, cp, mv, rm, sed -i and git's tree writers, checked
+//   in the starting folder and every folder a cd names; any other command (ln, truncate, install, dd of=, touch,
+//   chmod, mkdir...) whose words name a protected path, readers (cat, ls, grep...) and an interpreter's own script
+//   excepted; find with an action, rsync and git clean when they name or run in a folder holding one;
+// - a push or a scanned git command after any command but a cd bash keeps (top level, ended by &&, ; or a newline)
+//   in the same call, a substitution's command included (the scan reads the repo before the call runs), one after a
+//   cd the guard cannot place, where git cannot answer, or with --git-dir, --work-tree or GIT_DIR; and a call with
+//   a quote or substitution left open.
+// Paths compare in both their written and their real spelling (8.3 names, junctions and symlinks resolved); ~,
+// $HOME and $USERPROFILE expand.
+// It is a tripwire for accidents, not a sandbox. Out of scope, so let through:
+// - code run from a string: eval, bash -c and sh -c, node -e and other inline code, and scripts Claude writes;
+// - commands run by another: xargs git (and xargs with any writer), and gh api, which can merge or push;
+// - spellings bash expands that the parse reads literally: $'..' quoting and brace expansion ({main,});
+// - moves the guard does not follow: pushd, popd, a bare cd and cd -;
+// - git commands that overwrite tracked protected files without naming them (checkout ., reset --hard, stash pop).
 //
 // Fails closed: input it cannot read and any error it throws exit 2, since Claude Code lets a hook's other exit
 // codes through.
 
-import { readFileSync, writeFileSync, mkdtempSync, rmSync, realpathSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync, realpathSync, statSync, existsSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve, dirname, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -58,7 +77,8 @@ const LOOKS = new Set(['screenshot', 'zoom']);
 // its own cygpath unless asked for a Windows tool's reading (on the current drive), made absolute. / alone stays as
 // written, read as the drive's root, the wider of its two readings.
 function toPath(p, cwd, mounts = true) {
-  let s = String(p).replace(/^(~|\$HOME|\$\{HOME\})(?=$|[\\/])/, () => HOME);
+  let s = String(p).replace(/^(~|\$HOME|\$\{HOME\}|\$USERPROFILE|\$\{USERPROFILE\})(?=$|[\\/])/,
+    (m) => (m.includes('USERPROFILE') ? process.env.USERPROFILE ?? m : HOME));
   if (WIN) s = s.replace(/^\/([a-zA-Z])(?:\/|$)/, '$1:/');
   if (mounts && WIN && /^\/[^/]/.test(s)) s = mount(s);
   return resolve(cwd, s);
@@ -113,8 +133,18 @@ const currentBranch = (repo) => short(git(repo, 'symbolic-ref', '-q', 'HEAD'));
 function protectedRules(cwd) {
   const rules = ['settings.json', 'settings.local.json', 'CLAUDE.md', 'PERSONAL-ADDENDUM.md', 'scan-patterns.local']
     .map((f) => ({ paths: spellings(join(CLAUDE, f), cwd) }));
-  for (const d of [join(CLAUDE, 'scripts'), join(CLAUDE, 'skills', 'perturb')]) {
+  for (const d of [join(CLAUDE, 'scripts'), join(CLAUDE, 'skills', 'perturb'), join(CLAUDE, 'skills', 'frames')]) {
     rules.push({ paths: spellings(d, cwd), tree: true });
+  }
+  // The working repo's git config and hooks, the hooks folder as git resolves it (core.hooksPath included): a
+  // push refspec or alias in config, or a hook, acts where the guard cannot see. Marked gitdir: git clean never
+  // touches them.
+  const gp = git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir', '--git-dir', '--git-path', 'hooks').split('\n');
+  if (gp.length === 3) {
+    const [common, gd, hooks] = gp;
+    rules.push({ paths: spellings(join(common, 'config'), cwd), gitdir: true },
+      { paths: spellings(join(gd, 'config.worktree'), cwd), gitdir: true },
+      { paths: spellings(hooks, cwd), tree: true, gitdir: true });
   }
   // Every checkout of the working repo, the main one and each worktree.
   for (const line of git(cwd, 'worktree', 'list', '--porcelain').split('\n')) {
@@ -123,9 +153,11 @@ function protectedRules(cwd) {
   }
   return rules;
 }
+// Any repo's git config and hooks, by spelling: the guard asks git only about the working repo.
+const GITDIR_RE = /\/\.git\/(?:config(?:\.worktree)?$|hooks(?:\/|$)|worktrees\/[^/]+\/config\.worktree$)/;
 function isProtected(p, cwd, rules) {
   const ts = spellings(p, cwd);
-  return rules.some((r) => r.paths.some((q) => ts.some((t) => t === q || (r.tree && t.startsWith(q + '/')))));
+  return ts.some((t) => GITDIR_RE.test(t)) || rules.some((r) => r.paths.some((q) => ts.some((t) => t === q || (r.tree && t.startsWith(q + '/')))));
 }
 // Removing a folder removes what is under it; the root holds everything.
 function holdsProtected(p, cwd, rules) {
@@ -279,10 +311,12 @@ const WRAP = {
 const RUNS_BUILTIN = new Set(['command', 'builtin', 'time']);
 function words(toks) {
   const w = toks.filter((t, i) => !isRedir(t) && !isRedir(toks[i - 1]));
+  w.assigns = [];
   for (;;) {
     const h = w[0];
     if (PREFIX.has(h) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(h ?? '')) {
       if (PREFIX.has(h) && h !== '{') w.reserved = true;
+      else if (h !== '{') w.assigns.push(h);
       w.shift();
       continue;
     }
@@ -337,13 +371,68 @@ function targets(toks) {
   return { writes, removes, fills };
 }
 
+// git's own options before the subcommand: -C's folder, -c's name=value pairs, and the other options' names. The
+// options that take the next word as their value are skipped with it, so the value is not read as the subcommand.
+const GIT_VALUED = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env']);
 function gitArgs(w) {
   let i = 0, dir = null;
+  const cfg = [], opts = [];
   while (i < w.length && w[i].startsWith('-')) {
-    if (w[i] === '-C') { dir = w[i + 1]; i += 2; } else if (w[i] === '-c') i += 2; else i += 1;
+    const o = w[i];
+    if (GIT_VALUED.has(o)) {
+      if (o === '-C') dir = w[i + 1]; else if (o === '-c') cfg.push(w[i + 1] ?? '');
+      opts.push(o);
+      i += 2;
+    } else { opts.push(o.split('=')[0]); i += 1; }
   }
-  return { sub: w[i], rest: w.slice(i + 1), dir };
+  return { sub: w[i], rest: w.slice(i + 1), dir, cfg, opts };
 }
+
+// -c names that change where a push goes, add an alias or move the hooks: refused, since the guard reads none.
+const CFG_KEYS = /^(alias\..+|remote\..+\.(push|mirror)|push\.default|branch\..+\.merge|core\.hookspath)$/;
+// A subcommand that config names as an alias and that is not one of git's own commands (git ignores an alias that
+// shadows one). The command list is asked for only when an alias answers.
+let gitCmds = null;
+function isAlias(repo, sub) {
+  if (!git(repo, 'config', '--get', `alias.${sub}`)) return false;
+  gitCmds ??= new Set(git(repo, '--list-cmds=main,others').split('\n'));
+  return !gitCmds.has(sub);
+}
+// git config with no read option and a name and a value, or any option or verb that writes.
+function configWrites(a) {
+  if (['set', 'unset', 'rename-section', 'remove-section', 'edit'].includes(a[0])) return true;
+  if (['get', 'list'].includes(a[0])) return false;
+  let pos = 0;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    if (/^(--get(-all|-regexp|-urlmatch|-color|-colorbool)?|--list|-l)$/.test(x)) return false;
+    if (/^(--add|--replace-all|--unset(-all)?|--rename-section|--remove-section|--edit|-e)$/.test(x)) return true;
+    if (/^(-f|--file|--blob|--type|--default|--comment|--value)$/.test(x)) i++;
+    else if (!x.startsWith('-')) pos++;
+  }
+  return pos >= 2;
+}
+// What a git subcommand does about commit and tag objects: 'scan' (it makes one from a message the guard can read,
+// or none), 'refuse' (it makes one from other commits, a patch or stdin, which the guard cannot read), or null.
+const REBUILDS = new Set(['cherry-pick', 'revert', 'rebase', 'am', 'replace', 'filter-branch', 'filter-repo',
+  'fast-import', 'mktag', 'subtree']);
+function objectKind(sub, a) {
+  const pos = a.filter((x) => !x.startsWith('-'));
+  if (REBUILDS.has(sub)) return a.includes('--abort') || a.includes('--quit') ? null : 'refuse';
+  if (sub === 'hash-object') {
+    return a.some((x, i) => /^(commit|tag)$/.test(x) && /^(-t|--type)$/.test(a[i - 1] ?? '') || /^(-t|--type=)(commit|tag)$/.test(x)) ? 'refuse' : null;
+  }
+  if (['commit', 'merge', 'pull', 'commit-tree'].includes(sub)) return 'scan';
+  if (sub === 'tag') return pos.length && !a.some((x) => /^(-l|--list|-d|--delete|-v|--verify)$/.test(x)) ? 'scan' : null;
+  if (sub === 'stash') return ['list', 'show', 'pop', 'apply', 'drop', 'clear', 'branch'].includes(pos[0]) ? null : 'scan';
+  if (sub === 'notes') {
+    const verb = pos.find((x) => ['list', 'add', 'copy', 'append', 'edit', 'show', 'merge', 'remove', 'prune', 'get-ref'].includes(x));
+    return !verb || ['list', 'show', 'get-ref'].includes(verb) ? null : 'scan';
+  }
+  return null;
+}
+// git commands that write the working tree from the index or a commit: a protected path they name is refused.
+const TREE_WRITERS = new Set(['checkout', 'restore', 'reset', 'rm', 'mv', 'apply', 'checkout-index']);
 
 // git push's options the guard knows: those that take a value (the next word, or after =), and those that take
 // none. Any other option refuses, since the guard could not tell what the push would do.
@@ -384,6 +473,15 @@ function checkPush(rest, repo) {
   const def = defaultBranch(repo);
   const refspecs = pos.slice(1);
   if (refspecs.length === 0) {
+    // With no refspec, config names what is pushed: a push refspec, a mirror, or a push.default that pushes more
+    // than the current branch to its own name. From any config file, ~/.gitconfig included.
+    for (const line of git(repo, 'config', '--get-regexp', '^(remote\\..*\\.(push|mirror)|push\\.default)$').split('\n')) {
+      const [k, v = ''] = line.split(/\s+/);
+      if (!k) continue;
+      if (k.endsWith('.push') || (k.endsWith('.mirror') && v === 'true') || (k === 'push.default' && !['simple', 'current', 'nothing'].includes(v))) {
+        refuse(`git push with ${k} ${v} in git config`, 'config, not the command, names what it pushes, so the guard cannot tell; give a refspec');
+      }
+    }
     if (!del && currentBranch(repo) === def) refuse(`git push on ${def}`, 'pushes to the default branch are off under /perturb');
     return;
   }
@@ -410,27 +508,33 @@ const homeRe = (() => {
   return new RegExp(forms.map((f) => f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), WIN ? 'gi' : 'g');
 })();
 
-function checkCommit(rest, repo, command) {
+// The scan before a subcommand that makes a commit or tag (objectKind 'scan'). commit and notes -C and -c reuse a
+// message or note the guard cannot read, so they refuse; commit-tree with no -m or -F reads stdin.
+function checkScan(sub, rest, repo, command) {
   const msgs = [];
   let file = null;
+  const reuses = sub === 'commit' || sub === 'notes';
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
+    if (reuses && /^--re[ue]/.test(a)) refuse(`git ${sub} ${a}`, 'it reuses a message the guard cannot scan; use -m or -F <file>');
     if (a === '--message') msgs.push(rest[++i] ?? '');
     else if (a.startsWith('--message=')) msgs.push(a.slice(10));
     else if (/^--file?$/.test(a)) file = rest[++i] ?? ''; // git takes --fil for --file
     else if (/^--file?=/.test(a)) file = a.slice(a.indexOf('=') + 1);
     else if (/^-[a-zA-Z]/.test(a)) {
       // A cluster of short options: m or F takes the rest of the cluster, or the next word.
-      const k = a.search(/[mF]/);
+      const k = a.search(reuses ? /[mFCc]/ : /[mF]/);
       if (k < 0) continue;
+      if (/[Cc]/.test(a[k])) refuse(`git ${sub} ${a}`, 'it reuses a message the guard cannot scan; use -m or -F <file>');
       const v = k < a.length - 1 ? a.slice(k + 1) : rest[++i] ?? '';
       if (a[k] === 'm') msgs.push(v); else file = v;
     }
   }
-  if (file === '-' || file === '/dev/stdin') refuse('git commit -F -', 'a message from stdin is not scanned; use -m or -F <file>');
+  if (sub === 'commit-tree' && !msgs.length && file === null) refuse('git commit-tree with no -m or -F', 'it reads its message from stdin, which is not scanned');
+  if (file === '-' || file === '/dev/stdin') refuse(`git ${sub} -F -`, 'a message from stdin is not scanned; use -m or -F <file>');
   if (file !== null) {
     const p = toPath(file, repo); // git -C runs git in that folder, so -F is relative to it
-    try { msgs.push(readFileSync(p, 'utf8')); } catch { refuse(`git commit -F ${file}`, `no message file at ${p} to scan`); }
+    try { msgs.push(readFileSync(p, 'utf8')); } catch { refuse(`git ${sub} -F ${file}`, `no message file at ${p} to scan`); }
   }
   // The raw command too: a message the parse does not read, such as one after git's abbreviation --mess, is still
   // scanned.
@@ -444,9 +548,9 @@ function checkCommit(rest, repo, command) {
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
-  if (r.error?.code === 'ETIMEDOUT') refuse('git commit', `the scan did not finish in ${SCAN_TIMEOUT_MS / 1000} s`);
+  if (r.error?.code === 'ETIMEDOUT') refuse(`git ${sub}`, `the scan did not finish in ${SCAN_TIMEOUT_MS / 1000} s`);
   if (r.status !== 0) {
-    refuse('git commit', `commit-scan.sh exited ${r.status}:\n${`${r.stdout ?? ''}${r.stderr ?? ''}`.trim()}\n`);
+    refuse(`git ${sub}`, `commit-scan.sh exited ${r.status}:\n${`${r.stdout ?? ''}${r.stderr ?? ''}`.trim()}\n`);
   }
 }
 
@@ -475,6 +579,30 @@ const isDir = (p) => { try { return statSync(p).isDirectory(); } catch { return 
 // A push or commit needs the one folder it runs in, cwds. A cd bash keeps, with no reserved word before it, while
 // every command before it in the call was a cd that moved, moves each folder to its target where that is a folder;
 // any other cd adds its targets, and a push or commit with more than one folder is refused.
+// Commands the guard models (their writes are read above), and readers, which write nothing a word names. Any other
+// command is refused when a word names protected config: as a path, or after = (dd's of=, --file=).
+const MODELLED = new Set(['cd', 'git', 'gh', 'tee', 'cp', 'mv', 'rm', 'sed']);
+const READERS = new Set(['cat', 'head', 'tail', 'less', 'more', 'grep', 'egrep', 'fgrep', 'rg', 'wc', 'ls', 'stat',
+  'file', 'diff', 'cmp', 'cksum', 'md5sum', 'sha1sum', 'sha256sum', 'sha512sum', 'readlink', 'realpath', 'basename',
+  'dirname', 'test', '[', '[[', 'echo', 'printf', 'jq', 'cygpath', 'du', 'tree', 'type', 'which', 'true', 'false', ':',
+  'source', '.', 'for', 'case', 'select']);
+// Interpreters run their first plain word as a script; running a protected script reads it.
+const RUNNERS = new Set(['node', 'bash', 'sh', 'python', 'python3', 'py', 'perl', 'ruby', 'deno', 'bun']);
+// find with an action, and rsync, write into a folder they name, so a folder holding protected config refuses.
+const FIND_ACTS = /^-(delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls)$/;
+function unmodelled([cmd, ...rest], hit) {
+  if (cmd === 'find' && !rest.some((a) => FIND_ACTS.test(a))) return;
+  const holds = cmd === 'find' || cmd === 'rsync';
+  let skip = RUNNERS.has(cmd);
+  for (const a of rest) {
+    if (skip && !a.startsWith('-')) { skip = false; continue; }
+    const eq = /^-{0,2}[A-Za-z][\w-]*=(.+)$/.exec(a);
+    for (const t of eq ? [eq[1]] : a.startsWith('-') ? [] : [a]) {
+      if (hit(hasGlob(t) ? globHits : holds ? holdsProtected : isProtected, t)) refuse(`${cmd} ${t}`, 'it names protected config, and the guard does not model what that command writes');
+    }
+  }
+}
+
 function bash(command, start) {
   const rules = protectedRules(start);
   let cwds = [start];
@@ -514,16 +642,44 @@ function bash(command, start) {
       if (g[0] === 'pr' && g[1] === 'merge') refuse('gh pr merge', "merges are the owner's");
     }
     if (cmd === 'git') {
-      const { sub, rest: args, dir } = gitArgs(rest);
+      const { sub, rest: args, dir, cfg, opts } = gitArgs(rest);
       const repo = dir ? toPath(dir, cwd) : cwd;
-      if (sub === 'push' || sub === 'commit') {
+      for (const kv of cfg) {
+        const k = kv.split('=')[0];
+        if (CFG_KEYS.test(k.toLowerCase())) refuse(`git -c ${k}`, 'it changes where a push goes, adds an alias or moves the hooks, which the guard cannot follow');
+      }
+      if (opts.includes('--config-env')) refuse('git --config-env', 'it sets git config the guard cannot read');
+      const env = w.assigns.find((a) => /^GIT_CONFIG/.test(a));
+      if (env) refuse(`git after ${env.split('=')[0]}=`, 'it sets git config the guard cannot read');
+      if (sub && isAlias(repo, sub)) refuse(`git ${sub}`, 'it is a git alias, so the guard cannot tell what it runs');
+      if (sub === 'config' && configWrites(args)) refuse(`git config ${args.join(' ')}`, 'it writes git config, which can change where a push goes, add an alias or move the hooks');
+      const kind = objectKind(sub, args);
+      if (kind === 'refuse') refuse(`git ${sub}`, 'it makes commits or tags from other commits, a patch or stdin, which the guard cannot scan');
+      if (sub === 'push' || kind === 'scan') {
+        if (opts.includes('--git-dir') || opts.includes('--work-tree') || w.assigns.some((a) => /^GIT_(DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|NAMESPACE)=/.test(a))) {
+          refuse(`git ${sub} with --git-dir, --work-tree or GIT_DIR`, 'the guard reads the repo from -C and cd only');
+        }
         if (other) refuse(`git ${sub} after another command`, `the checks read the repo before the call runs; stage in one call, then run git ${sub} in the next, alone or after cd, with no substitution but $(cat <<'EOF' ...) for a message`);
         // With no other command before it, more than one folder means a cd after a cd that did not move.
         if (cwds.length > 1) refuse(`git ${sub} after a cd the guard cannot place`, `it could run in any of ${cwds.length} folders; run it alone, or after cds to folders that exist`);
         if (!git(repo, 'rev-parse', '--git-dir')) refuse(`git ${sub} in ${repo}`, 'git cannot answer there, so the guard cannot check it');
       }
       if (sub === 'push') checkPush(args, repo);
-      if (sub === 'commit') checkCommit(args, repo, command);
+      if (kind === 'scan') checkScan(sub, args, repo, command);
+      const bases = dir ? [repo] : [...seen];
+      if (TREE_WRITERS.has(sub)) {
+        for (const a of args) {
+          if (!a.startsWith('-') && bases.some((c) => (hasGlob(a) ? globHits : isProtected)(a, c, rules))) refuse(`git ${sub} ${a}`, 'it writes protected config under /perturb');
+        }
+      }
+      // git clean removes untracked and ignored files, settings.local.json among them; it never touches the git dir,
+      // and a protected file that does not exist is not at risk.
+      if (sub === 'clean') {
+        const plain = rules.filter((r) => !r.gitdir && r.paths.some((p) => existsSync(p)));
+        if (bases.some((c) => holdsProtected(c, c, plain))) refuse(`git clean in ${repo}`, 'it could remove protected config under /perturb');
+      }
+    } else if (cmd && !MODELLED.has(cmd) && !READERS.has(cmd)) {
+      unmodelled(w, anyHit);
     }
     other = true;
   }

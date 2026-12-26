@@ -500,3 +500,110 @@ test('fails closed: malformed JSON, missing fields, a bad input shape', () => {
     assert.match(r.err, /^perturb-guard: refusing, the guard could not decide \(/);
   }
 });
+
+// Ruling L227: fail closed on the routes an agent could hit by accident (survey 2026-12-26, claims c9, c11, c12,
+// c32, c51, c52, c56). Each refused case has an allowed neighbour.
+const setCfg = (k, v) => git(REPO, 'config', k, v);
+const unsetCfg = (k) => git(REPO, 'config', '--unset', k);
+test('git aliases refused: -c alias.*, --config-env, GIT_CONFIG_* and an alias set in config (c9)', () => {
+  refused(bash('git -c alias.p=push p origin trunk'), 'alias');
+  refused(bash('git -c Alias.ci=commit ci -m zanzibar'), 'alias');
+  refused(bash('git --config-env=alias.p=X p origin trunk'), 'config-env');
+  refused(bash('GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p origin trunk'), 'GIT_CONFIG');
+  setCfg('alias.ci', 'commit');
+  setCfg('alias.log', 'push origin trunk');
+  try {
+    refused(bash('git ci -m zanzibar'), 'alias');
+    // git ignores an alias that shadows a builtin, so the builtin runs and is allowed.
+    allowed(bash('git log -1'));
+  } finally { unsetCfg('alias.ci'); unsetCfg('alias.log'); }
+  allowed(bash('git -c core.x=y status'));
+  allowed(bash('git -c core.x=y push origin feat'));
+});
+test('push target config refused: -c keys, and refspec-less pushes under such config (c11, c32)', () => {
+  onFeat(() => {
+    for (const k of ['remote.origin.push=HEAD:trunk', 'push.default=matching', 'branch.feat.merge=refs/heads/trunk',
+      'remote.origin.mirror=true', 'core.hooksPath=h']) refused(bash(`git -c ${k} push`), k.split('=')[0]);
+    allowed(bash('git push'));
+    setCfg('remote.origin.push', 'HEAD:trunk');
+    try {
+      refused(bash('git push'), 'remote.origin.push');
+      refused(bash('git push origin'), 'remote.origin.push');
+      allowed(bash('git push origin feat'));
+    } finally { unsetCfg('remote.origin.push'); }
+    for (const v of ['matching', 'upstream', 'tracking']) {
+      setCfg('push.default', v);
+      try { refused(bash('git push'), 'push.default'); } finally { unsetCfg('push.default'); }
+    }
+    setCfg('push.default', 'current');
+    try { allowed(bash('git push')); } finally { unsetCfg('push.default'); }
+  });
+});
+test('git config writes refused, reads allowed (c32)', () => {
+  for (const c of ['git config remote.origin.push HEAD:trunk', 'git config --global alias.p push',
+    'git config --add core.x y', 'git config --unset core.x', 'git config set core.x y', 'git config -e',
+    'git config --file .git/config core.x y']) refused(bash(c), 'git config');
+  for (const c of ['git config --get user.name', 'git config user.name', 'git config -l', 'git config --list --show-origin',
+    'git config get user.name', 'git config --get-regexp alias']) allowed(bash(c));
+});
+test('--git-dir, --work-tree and GIT_DIR before a push or commit refused (the guard reads the repo from -C and cd)', () => {
+  for (const c of ['git --git-dir .git push origin trunk', 'git --git-dir=.git push origin feat',
+    'git --work-tree . commit -m clean', 'GIT_DIR=.git git push origin feat']) refused(bash(c), 'git-dir');
+  allowed(bash('git --git-dir=.git log -1'));
+});
+test('every commit or tag maker scanned or refused (c51)', () => {
+  for (const c of ['git merge --no-ff -m zanzibar feat', 'git tag -a v1 -m zanzibar', 'git tag -m zanzibar v1',
+    'git stash push -m zanzibar', 'git stash -m zanzibar', 'git notes add -m zanzibar',
+    'git commit-tree HEAD^{tree} -m zanzibar', 'git pull origin zanzibar']) refused(bash(c), 'zanzibar');
+  for (const c of ['git cherry-pick trunk', 'git revert HEAD', 'git rebase trunk', 'git am x.patch',
+    'git replace --graft HEAD', 'git filter-branch HEAD', 'git fast-import', 'git mktag', 'git subtree split -P x',
+    'git hash-object -w -t commit x', 'git commit -C HEAD', 'git commit -c HEAD', 'git commit --reuse-message=HEAD',
+    'git commit -aC HEAD', 'git notes add -C HEAD']) refused(bash(c), 'git ');
+  refused(bash('git commit-tree HEAD^{tree}'), 'stdin');
+  // Tags, merges and stashes with a clean message pass; so do the forms that make no object.
+  allowed(bash('git tag -a v1 -m clean'));
+  allowed(bash('git merge --no-ff -m clean feat'));
+  allowed(bash('git commit -m "the -C flag"'));
+  for (const c of ['git tag', 'git tag -l', 'git tag -d v1', 'git stash list', 'git stash pop', 'git notes list',
+    'git rebase --abort', 'git cherry-pick --quit', 'git hash-object -w x']) allowed(bash(c));
+  refused(bash('git status && git tag -a v1 -m clean'), 'after another command');
+  assert.deepEqual(readdirSync(TMP), []);
+});
+test('git dir, hooks, hooksPath and frames are protected (c32, c52)', () => {
+  const gd = join(REPO, '.git');
+  for (const p of [join(gd, 'config'), join(gd, 'hooks', 'post-commit'), join(C, 'skills', 'frames', 'SKILL.md'),
+    join(OTHER, '.git', 'config'), join(OTHER, '.git', 'hooks', 'pre-push')]) {
+    refused(run('Write', { file_path: p }), 'protected');
+  }
+  refused(run('Write', { file_path: join(gd, 'worktrees', 'wt', 'config.worktree') }), 'protected');
+  refused(bash('echo "[remote \\"origin\\"]" >> .git/config'), 'protected');
+  refused(bash('rm -rf .git/hooks'), 'protected');
+  refused(bash('rm -rf ~/.claude/skills/frames'), 'protected');
+  allowed(run('Write', { file_path: join(gd, 'description') }));
+  allowed(run('Write', { file_path: join(C, 'skills', 'frames-notes', 'a.md') }));
+  setCfg('core.hooksPath', 'myhooks');
+  try {
+    refused(run('Write', { file_path: join(REPO, 'myhooks', 'pre-commit') }), 'protected');
+  } finally { unsetCfg('core.hooksPath'); }
+  allowed(run('Write', { file_path: join(REPO, 'myhooks', 'pre-commit') }));
+});
+test('a command the guard does not model is refused when a word names protected config (c12)', () => {
+  for (const c of ['ln -sf /x ~/.claude/settings.json', 'truncate -s0 ~/.claude/settings.json',
+    'install f ~/.claude/settings.json', 'dd if=f of=~/.claude/settings.json', 'rsync f ~/.claude/settings.json',
+    'rsync -a skills/ ~/.claude/', 'find ~/.claude -delete', 'find ~/.claude -name x -exec rm {} +',
+    'touch ~/.claude/skills/frames/SKILL.md', 'chmod 000 ~/.claude/CLAUDE.md', 'mkdir -p ~/.claude/scripts/x',
+    'echo x > "$USERPROFILE/.claude/settings.json"', 'echo x > ${USERPROFILE}/.claude/settings.json',
+    'node x.mjs ~/.claude/settings.json', 'git checkout -- .claude/settings.json',
+    `git -C "${C}" restore settings.json`]) refused(bash(c), 'protected');
+  mkdirSync(join(REPO, '.claude'), { recursive: true });
+  writeFileSync(join(REPO, '.claude', 'settings.local.json'), '{}');
+  try { refused(bash('git clean -fdx'), 'protected'); } finally { rmSync(join(REPO, '.claude'), { recursive: true }); }
+  // Readers, an interpreter's own script, and the same commands elsewhere pass.
+  for (const c of ['cat ~/.claude/settings.json', 'ls ~/.claude', 'grep -r x ~/.claude', 'find ~/.claude -name "*.md"',
+    'head -5 ~/.claude/CLAUDE.md', 'node ~/.claude/scripts/costs.mjs table', 'bash ~/.claude/scripts/commit-scan.sh .',
+    'ln -sf a.txt b.txt', 'truncate -s0 b.txt', 'dd if=a.txt of=b.txt', 'rsync a.txt b.txt', 'touch b.txt',
+    'for f in ~/.claude/scripts/*; do echo "$f"; done', 'git checkout -- a.txt', `git -C "${C}" status`]) {
+    allowed(bash(c));
+  }
+  allowed(bash('git clean -fdx', { cwd: OTHER }));
+});
