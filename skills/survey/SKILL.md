@@ -31,23 +31,31 @@ Two things from this session can reach every probe, so:
 
 If this session's folder is a git repository, or this session has discussed
 anything but this request, start the run in a new session for the owner. A
-session started this way, holding only the `/survey` line and the note of
-step 2, is clean: run there.
+session started this way, holding only the line of step 3 and the note of
+step 4, is clean: run there.
 
-1. Make `~/survey-runs` if it is missing, and check that `git rev-parse`
+1. If the arguments say what the owner expects to find, ask them for the
+   `/survey` line without it, and use that.
+2. Make `~/survey-runs` if it is missing, and check that `git rev-parse`
    finds no repository there. If it finds one, use another folder outside
    every repository, or ask the owner for one.
-2. Start a fresh session in that folder, with no worktree, whose prompt is
-   only the `/survey` line with the owner's arguments as typed, except for
-   paths, which the new folder cannot resolve: write a relative one as an
-   absolute path, and when the arguments name no repository or area, add
-   the absolute path of this session's repository's top folder. If the tool
-   asks for background, give one sentence: it was started on the owner's
-   request to run `/survey` in a plain folder, and nothing else carries
-   over. Nothing about the repository, earlier findings or what to expect.
-   If the arguments say what the owner expects to find, ask them for the
-   `/survey` line without it, and use that.
-3. Tell the owner the cost question and the probe list wait for them there,
+3. Write the `/survey` line: the owner's arguments as typed, except for
+   paths, which the new folder cannot resolve. Each path becomes absolute
+   and points into
+   the main checkout, never a worktree, whose branch is not the one to
+   survey and whose name can carry this session's topic. The main checkout
+   is the parent of `git rev-parse --path-format=absolute --git-common-dir`.
+   If the arguments name no repository or area, add that checkout's top
+   folder; with no repository here either, ask the owner which one.
+4. Start the session with `start_session`: `initiation` "user_asked" (the
+   owner's `/survey` is the ask), `context` "fresh", `cwd` the folder of
+   step 2 spelled as the system does (on Windows, with backslashes; the
+   tool refuses another spelling), `use_worktree` false, and the line of
+   step 3 as the whole prompt. For the required background, give one
+   sentence: it was started on the owner's request to run `/survey` in a
+   plain folder, and nothing else carries over. Nothing about the
+   repository, earlier findings or what to expect.
+5. Tell the owner the cost question and the probe list wait for them there,
    and stop. If no session can be started, ask the owner to open one in that
    folder and type the line.
 
