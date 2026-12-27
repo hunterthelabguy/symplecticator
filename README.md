@@ -151,7 +151,7 @@ head.
 | `writing-plans` | Turns an approved spec into a task plan, then builds its first tasks in a scratch copy to find what reading misses (the executing critique). |
 | `/build` | Executes a plan as a task graph ending in a draft pull request, with a resume block for the next session in its body; `/build overnight` runs it unattended once enabled. |
 | `/perturb` | Works with wide latitude toward an ambitious result on a showcase branch you mine; a hook lets through only the tools it can check and refuses default-branch and force pushes, merges, config writes, agents and the other shells. Needs node. |
-| `/survey` | Sends about 30 agents over a repository to find what nobody knew to ask about: probes that differ in method, skeptics who check the claims, a reader who says what was not tried, then a second wave there. Ends in a report. Needs node. |
+| `/survey` | Sends about 30 agents (or a multiple: `/survey 3x` sends 86) over a repository to find what nobody knew to ask about: probes that differ in method, skeptics who check the claims, a reader who says what was not tried, then a second wave there. Ends in a report. Needs node. |
 | `survey-probe` (`agents/`) | The agent type `/survey`'s probes run as. It can read, search, run commands and look things up on the web, and it is started without your charter, so a probe judges the code and not your habits. |
 | `brief` | How to write the prompt for a subagent: the assumption that would ruin the result, where to look, what is open to challenge, what counts as done. Fires on its own before a prompt written from scratch. |
 | `frames` | Generators and checks for the 0 to 2 bets that end a task's report. |
