@@ -11,10 +11,11 @@
 //   and a push with no refspec when git config (any file) sets a push refspec, a mirror or a wider push.default;
 // - gh pr merge, and deleting a remote branch outside showcase/;
 // - git aliases (-c alias.*, an alias in config, GIT_CONFIG_* and --config-env), -c options that move a push or
-//   the hooks (remote.*.push, remote.*.mirror, push.default, branch.*.merge, core.hooksPath), and git config writes;
+//   the hooks (remote.*.push, remote.*.mirror, push.default, branch.*.merge, core.hooksPath), git config writes, and
+//   git remote add, rename, remove, set-head, set-branches and set-url;
 // - git subcommands that make commits or tags from other commits, a patch or stdin (cherry-pick, revert, rebase,
 //   am, quiltimport, replace, replay, history, filter-branch, fast-import, mktag, subtree, citool, gui, svn, p4,
-//   cvsimport, archimport, send-pack and http-push (past the push checks),
+//   cvsimport, cvsserver, archimport, send-pack and http-push (past the push checks),
 //   hash-object -t commit|tag, notes copy, commit or notes -C/-c, commit --squash/--fixup, commit-tree with no -m
 //   or -F); before every other one that makes a commit or tag (commit, merge, pull,
 //   commit-tree, tag, stash, notes) it runs commit-scan.sh beside it, on the parsed messages, any -F file and the
@@ -428,7 +429,8 @@ function configWrites(a) {
 //   stash and notes to the forms that make one).
 // - refuse: makes commits or tags the guard cannot scan (from other commits, a patch, stdin or a GUI), or pushes
 //   past the push checks (send-pack, http-push); --abort and --quit pass. hash-object only with -t commit or tag.
-// - push: checked for where a push goes (push's refspecs and config; config writes refused).
+// - push: checked for where a push goes (push's refspecs and config); config writes refused, and remote's verbs that
+//   write it (set-head and rename move the default branch the guard reads from origin/HEAD).
 // - out: can do what the ruling names by a route the header lists as out of scope.
 // - harmless: makes no commit or tag and moves no push. Its paths are still checked (redirects, tree writers such
 //   as checkout and reset, git clean); what else it does is not the guard's.
@@ -436,22 +438,22 @@ function configWrites(a) {
 // them; an extra name never fails the test.
 const GIT_CLASSES = {
   scan: 'commit commit-tree merge notes pull stash tag',
-  refuse: `am archimport cherry-pick citool cvsimport fast-import filter-branch filter-repo gui gui.tcl hash-object
+  refuse: `am archimport cherry-pick citool cvsimport cvsserver fast-import filter-branch filter-repo gui gui.tcl hash-object
     history http-push mktag p4 quiltimport rebase replace replay revert send-pack subtree svn`,
-  push: 'config push',
+  push: 'config push remote',
   out: `bisect clone diff diff-files diff-index diff-tree difftool difftool--helper for-each-repo format-patch init
     init-db log mergetool range-diff remote-ext show submodule submodule--helper whatchanged`,
   harmless: `add annotate apply archive backfill blame branch bugreport bundle cat-file check-attr check-ignore
     check-mailmap check-ref-format checkout checkout--worker checkout-index cherry clean column commit-graph
     count-objects credential credential-cache credential-cache--daemon credential-gnome-keyring credential-libsecret
-    credential-netrc credential-osxkeychain credential-store credential-wincred cvsexportcommit cvsserver daemon
+    credential-netrc credential-osxkeychain credential-store credential-wincred cvsexportcommit daemon
     describe diagnose diff-pairs fast-export fetch fetch-pack fmt-merge-msg for-each-ref format-rev fsck fsck-objects
     fsmonitor--daemon gc get-tar-commit-id grep gui--askpass gui--askyesno help hook http-backend http-fetch
     imap-send index-pack instaweb interpret-trailers jump last-modified ls-files ls-remote ls-tree mailinfo mailsplit
     maintenance merge-base merge-file merge-index merge-octopus merge-one-file merge-ours merge-recursive
     merge-recursive-ours merge-recursive-theirs merge-resolve merge-subtree merge-tree mergetool--lib mktree
     multi-pack-index mv name-rev pack-objects pack-redundant pack-refs patch-id pickaxe prune prune-packed
-    read-tree receive-pack reflog refs remote remote-fd remote-ftp remote-ftps remote-http remote-https
+    read-tree receive-pack reflog refs remote-fd remote-ftp remote-ftps remote-http remote-https
     remote-testsvn repack repo request-pull rerere reset restore rev-list rev-parse rm send-email sh-i18n
     sh-i18n--envsubst sh-setup shell shortlog show-branch show-index show-ref sparse-checkout stage status
     stripspace survey switch symbolic-ref unpack-file unpack-objects update update-index update-ref
@@ -724,6 +726,10 @@ function bash(command, start) {
       }
       if (opts.includes('--config-env')) refuse('git --config-env', 'it sets git config the guard cannot read');
       if (sub && isAlias(repo, sub)) refuse(`git ${sub}`, 'it is a git alias, so the guard cannot tell what it runs');
+      const verb = args.find((a) => !a.startsWith('-'));
+      if (sub === 'remote' && ['add', 'rename', 'remove', 'rm', 'set-head', 'set-branches', 'set-url'].includes(verb)) {
+        refuse(`git remote ${verb}`, 'it writes git config and can move where a push goes or the default branch the guard reads');
+      }
       if (sub === 'config' && configWrites(args)) refuse(`git config ${args.join(' ')}`, 'it writes git config, which can change where a push goes, add an alias or move the hooks');
       const kind = objectKind(sub, args);
       if (kind === 'refuse') refuse(`git ${sub}`, 'it makes commits or tags the guard cannot scan, or pushes past its checks');

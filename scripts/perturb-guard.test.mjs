@@ -558,6 +558,10 @@ test('git config writes refused, reads allowed (c32)', () => {
     'git config --file .git/config core.x y']) refused(bash(c), 'git config');
   for (const c of ['git config --get user.name', 'git config user.name', 'git config -l', 'git config --list --show-origin',
     'git config get user.name', 'git config --get-regexp alias']) allowed(bash(c));
+  // remote writes config too; set-head and rename move the default branch the guard reads (class review of d0fc413).
+  for (const c of ['git remote set-head origin feat', 'git remote rename origin x', 'git remote add m ../origin.git',
+    'git remote set-url --push origin ../other.git', 'git remote rm origin']) refused(bash(c), 'git remote');
+  for (const c of ['git remote', 'git remote -v', 'git remote show origin', 'git remote get-url origin']) allowed(bash(c));
 });
 test('--git-dir, --work-tree and GIT_DIR before a push or commit refused (the guard reads the repo from -C and cd)', () => {
   for (const c of ['git --git-dir .git push origin trunk', 'git --git-dir=.git push origin feat',
