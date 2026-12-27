@@ -1,8 +1,8 @@
 ---
 name: survey
-description: Send about 30 agents (at 1x; Nx sends 28N + 2) over a repository to find problems and ideas nobody knew to ask about, check what they claim, and report. Finds directions; /perturb builds one.
+description: Send about 30 agents (at 1x; 2x sends 58) over a repository to find problems and ideas nobody knew to ask about, check what they claim, and report. Finds directions; /perturb builds one.
 disable-model-invocation: true
-argument-hint: "[Nx] [repository or area]"
+argument-hint: "[1x|2x] [repository or area]"
 ---
 
 # /survey
@@ -19,23 +19,28 @@ that opened a run can launch its waves; any session can do the rest.
 
 ## Size
 
-`/survey 3x <repo>`: a first word that is a whole number followed by `x`
-is the size, N, and never a path or area. No size is 1x. The owner picks
-the size; never pick or raise it for them. N multiplies probes and
-skeptics; each wave keeps one reader.
+`/survey 2x <repo>`: a first word that is a whole number followed by `x`
+is the size, and never a path or area. No size is 1x, the default; 2x is
+the largest. The owner picks the size; never pick or raise it for them.
+2x doubles probes and skeptics; each wave keeps one reader.
 
 | | Wave 1 | Wave 2 | In all | Tokens |
 |---|---|---|---|---|
 | **1x** | 12 probes, 6 skeptics, 1 reader | 7 probes, 3 skeptics, 1 reader | 30 agents | about 5 million |
-| **Nx** | 12N probes, 6N skeptics, 1 reader | 7N probes, 3N skeptics, 1 reader | 28N + 2 agents | about 5N million |
+| **2x** | 24 probes, 12 skeptics, 1 reader | 14 probes, 6 skeptics, 1 reader | 58 agents | about 10 million |
 
-So 2x is 58 agents, 3x 86 and 4x 114. Above 1x the token figures are
-scaled from 1x, not yet measured.
+The 2x token figure is scaled from 1x, not yet measured.
 
-After a compaction, N is the mission count of wave 1 (`waves[0]` in
-`orders.json`) divided by 12. If you cannot write 12N missions that each
-attack a different assumption, say how many you can and offer the size
-that fits. Browser missions are at most a third of a wave.
+A size above 2x is not run, and never quietly run smaller: tell the owner
+the cap and its reason, and ask them for 1x or 2x. The reason: one reader
+reads every claim of a wave and names each one, and from the first trial's
+claims (about 10 a probe), a 3x wave would likely outgrow what one agent
+can read and write. That is an estimate, not a measured limit.
+
+After a compaction, the size is the mission count of wave 1 (`waves[0]` in
+`orders.json`) divided by 12. If you cannot write the 12 or 24 missions
+the size asks for, each attacking a different assumption, say how many you
+can and offer the size that fits. Browser missions are at most a third of a wave.
 
 ## Start clean
 
@@ -85,8 +90,8 @@ that names an earlier finding; `open` and `wave` move their files out of it.
 
 Ask the cost gate's question before the first launch, at the run's size:
 at 1x, 30 agents, about 5 million tokens, plus one small agent for the
-context check; at Nx, the figures of the size table, saying that above 1x
-they are not yet measured. Earlier runs are the lines of
+context check; at 2x, 58 agents and about 10 million tokens, saying that
+figure is not yet measured. Earlier runs are the lines of
 `~/.claude/COSTS.jsonl` whose `step-note` is `survey`; quote them.
 
 ## 1. Orders
@@ -115,7 +120,7 @@ packages to run. Put the snapshot outside the repository and `~/.claude`.
 
 ## 2. The probe list
 
-Wave 1 is 12 probes, 6 skeptics, 1 reader. At Nx it is 12N probes and 6N
+Wave 1 is 12 probes, 6 skeptics, 1 reader. At 2x it is 24 probes and 12
 skeptics, still 1 reader. `wave.json`, at 1x:
 
 ```json
@@ -207,8 +212,8 @@ later `wave.json`.
 
 ## 4. Choose, then wave 2
 
-Read the reader's result. Wave 2 is 7 probes, 3 skeptics, 1 reader; at Nx,
-7N probes and 3N skeptics, still 1 reader. Send it where the results were
+Read the reader's result. Wave 2 is 7 probes, 3 skeptics, 1 reader; at 2x,
+14 probes and 6 skeptics, still 1 reader. Send it where the results were
 surprising and the ground is near unexplored, not where the list is
 longest. At least one mission comes from what nobody
 tried. Write the choice, and what you passed over, in `STATE.md`.
