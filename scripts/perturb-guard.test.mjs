@@ -5,7 +5,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, realpathSync, rmSync, readdirSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, realpathSync, rmSync, readdirSync, symlinkSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -641,4 +641,26 @@ test('a command the guard does not model is refused when a word names protected 
     allowed(bash(c));
   }
   allowed(bash('git clean -fdx', { cwd: OTHER }));
+});
+
+// Ruling L230: deterministic wherever possible. Every git subcommand this git lists is in the guard's class table, and
+// each one the table calls out of scope is named in the header. A missing name fails; an extra one never does, since
+// CI's gits differ by platform and version.
+test('every git subcommand git --list-cmds=main lists is in the guard\'s class table', () => {
+  const src = readFileSync(GUARD, 'utf8');
+  const block = /const GIT_CLASSES = \{([\s\S]*?)\n\};/.exec(src);
+  assert.ok(block, 'no GIT_CLASSES table in perturb-guard.mjs');
+  const classes = new Map([...block[1].matchAll(/^\s*([a-z]+): ['`]([^'`]*)['`]/gm)].map((m) => [m[1], m[2].trim().split(/\s+/)]));
+  assert.deepEqual([...classes.keys()].sort(), ['harmless', 'out', 'push', 'refuse', 'scan']);
+  const all = [...classes.values()].flat();
+  assert.deepEqual(all.filter((s, i) => all.indexOf(s) !== i), [], 'a subcommand in two classes');
+  const r = spawnSync('git', ['--list-cmds=main'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const listed = r.stdout.split('\n').map((s) => s.trim()).filter(Boolean);
+  assert.ok(listed.length > 50, `git listed only ${listed.length} commands`);
+  const missing = listed.filter((s) => !all.includes(s));
+  assert.deepEqual(missing, [], `git subcommands missing from GIT_CLASSES: ${missing.join(', ')}`);
+  const header = src.slice(0, src.indexOf('import '));
+  const unnamed = classes.get('out').filter((s) => !new RegExp(`(^|[\\s,(])${s.replace(/[.-]/g, '\\$&')}($|[\\s,);])`, 'm').test(header));
+  assert.deepEqual(unnamed, [], `out-of-scope subcommands the header does not name: ${unnamed.join(', ')}`);
 });
