@@ -65,7 +65,9 @@ symlinkSync(C, join(T, 'link-c'), 'junction');
 test('push: feature branch allowed, default branch refused', () => {
   allowed(bash('git push origin feat'));
   allowed(bash('git push -u origin showcase/2026-11-20-x'));
-  allowed(bash('git push origin main'));
+  // main and master are protected whatever origin/HEAD names (here trunk).
+  refused(bash('git push origin main'), 'main');
+  refused(bash('git push origin HEAD:master'), 'master');
   refused(bash('git push origin trunk'), 'trunk');
   refused(bash("git push origin 'trunk'"), 'trunk');
   refused(bash('git push origin tr\\unk'), 'trunk');
@@ -680,4 +682,28 @@ test('every git subcommand git --list-cmds=main lists is in the guard\'s class t
   const header = src.slice(0, src.indexOf('import '));
   const unnamed = classes.get('out').filter((s) => !new RegExp(`(^|[\\s,(])${s.replace(/[.-]/g, '\\$&')}($|[\\s,);])`, 'm').test(header));
   assert.deepEqual(unnamed, [], `out-of-scope subcommands the header does not name: ${unnamed.join(', ')}`);
+});
+
+// Owner's ruling 2026-12-26: main and master stay protected whatever origin/HEAD names, moved or deleted.
+test('main and master refused with origin/HEAD moved or deleted; a feature branch allowed', () => {
+  const pushes = () => {
+    for (const c of ['git push origin main', 'git push origin master', 'git push origin HEAD:refs/heads/main',
+      'git push origin feat:master']) refused(bash(c), 'main and master');
+    allowed(bash('git push origin feat'));
+    allowed(bash('git push origin HEAD:showcase/2026-12-26-x'));
+  };
+  try {
+    git(REPO, 'push', '-q', 'origin', 'trunk:side');
+    git(REPO, 'fetch', '-q', 'origin');
+    git(REPO, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/side');
+    pushes();
+    git(REPO, 'symbolic-ref', '-d', 'refs/remotes/origin/HEAD');
+    pushes();
+    git(REPO, 'checkout', '-q', '-b', 'master');
+    try { refused(bash('git push'), 'master'); } finally { git(REPO, 'checkout', '-q', 'trunk'); git(REPO, 'branch', '-q', '-D', 'master'); }
+  } finally {
+    git(REPO, 'remote', 'set-head', 'origin', 'trunk');
+    git(REPO, 'push', '-q', 'origin', '--delete', 'side');
+    git(REPO, 'fetch', '-q', '--prune', 'origin');
+  }
 });

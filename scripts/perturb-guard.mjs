@@ -7,7 +7,8 @@
 // parsed. Protected paths: the owner's config under ~/.claude (frames included), each checkout's .claude settings,
 // the working repo's git config and hooks folder (core.hooksPath followed), and any repo's .git/config and
 // .git/hooks. In Bash it refuses:
-// - pushes to the default branch, force pushes, --all, --mirror, glob refspecs and push options it does not know,
+// - pushes to the default branch (origin/HEAD's, else main) and to main and master always, force pushes, --all,
+//   --mirror, glob refspecs and push options it does not know,
 //   and a push with no refspec when git config (any file) sets a push refspec, a mirror or a wider push.default;
 // - gh pr merge, and deleting a remote branch outside showcase/;
 // - git aliases (-c alias.*, an alias in config, GIT_CONFIG_* and --config-env), -c options that move a push or
@@ -524,7 +525,10 @@ function checkPush(rest, repo) {
   }
   if (flags.some((f) => f === '--all' || f === '--mirror')) refuse('git push --all or --mirror', 'it would push the default branch');
   const del = flags.includes('-d') || flags.includes('--delete');
+  // The default branch origin/HEAD names, and main and master whatever it names: moving or deleting origin/HEAD opens
+  // no push to either (owner's ruling, 2026-12-26).
   const def = defaultBranch(repo);
+  const guarded = new Set([def, 'main', 'master']);
   const refspecs = pos.slice(1);
   // Config names what is pushed: with no refspec, a push refspec, a mirror, or a push.default that pushes more than
   // the current branch to its own name; a push refspec also maps a refspec with no colon to its destination. From
@@ -540,7 +544,8 @@ function checkPush(rest, repo) {
     }
   }
   if (none) {
-    if (!del && currentBranch(repo) === def) refuse(`git push on ${def}`, 'pushes to the default branch are off under /perturb');
+    const cur = currentBranch(repo);
+    if (!del && guarded.has(cur)) refuse(`git push on ${cur}`, 'pushes to the default branch, main and master are off under /perturb');
     return;
   }
   for (const r of refspecs) {
@@ -554,7 +559,7 @@ function checkPush(rest, repo) {
       continue;
     }
     const target = dst === 'HEAD' || dst === '@' ? currentBranch(repo) : dst;
-    if (target === def) refuse(`git push to ${def}`, 'pushes to the default branch are off under /perturb');
+    if (guarded.has(target)) refuse(`git push to ${target}`, 'pushes to the default branch, main and master are off under /perturb');
   }
 }
 
