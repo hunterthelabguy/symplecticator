@@ -577,7 +577,9 @@ test('every commit or tag maker scanned or refused (c51)', () => {
     'git notes copy HEAD trunk',
     // From the scoped clearing review of 1067be0: the rest of git's commit makers.
     'git quiltimport --patches p', 'git history reword HEAD', 'git citool', 'git gui citool',
-    'git hash-object -wtcommit --stdin', 'git hash-object -wt tag x']) refused(bash(c), 'git ');
+    'git hash-object -wtcommit --stdin', 'git hash-object -wt tag x',
+    // They push past the push checks (L230's class table).
+    'git send-pack ../origin.git trunk', 'git http-push https://x/r.git trunk']) refused(bash(c), 'git ');
   refused(bash('git commit-tree HEAD^{tree}'), 'stdin');
   // Tags, merges and stashes with a clean message pass; so do the forms that make no object.
   allowed(bash('git tag -a v1 -m clean'));
