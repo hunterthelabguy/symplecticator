@@ -1,8 +1,8 @@
 ---
 name: survey
-description: Send about 30 agents over a repository to find problems and ideas nobody knew to ask about, check what they claim, and report. Finds directions; /perturb builds one.
+description: Send about 30 agents (at 1x; 2x sends 58) over a repository to find problems and ideas nobody knew to ask about, check what they claim, and report. Finds directions; /perturb builds one.
 disable-model-invocation: true
-argument-hint: "[repository or area]"
+argument-hint: "[1x|2x] [repository or area]"
 ---
 
 # /survey
@@ -16,6 +16,31 @@ break a run; do what its message says, never around it. After a compaction,
 trust the run folder over memory: read `orders.json` and `STATE.md`, then
 run `S status <run>`, whose last line says what to do next. Only the session
 that opened a run can launch its waves; any session can do the rest.
+
+## Size
+
+`/survey 2x <repo>`: a first word that is a whole number followed by `x`
+is the size, and never a path or area. No size is 1x, the default; 2x is
+the largest. The owner picks the size; never pick or raise it for them.
+2x doubles probes and skeptics; each wave keeps one reader.
+
+| | Wave 1 | Wave 2 | In all | Tokens |
+|---|---|---|---|---|
+| **1x** | 12 probes, 6 skeptics, 1 reader | 7 probes, 3 skeptics, 1 reader | 30 agents | about 5 million |
+| **2x** | 24 probes, 12 skeptics, 1 reader | 14 probes, 6 skeptics, 1 reader | 58 agents | about 10 million |
+
+The 2x token figure is scaled from 1x, not yet measured.
+
+A size above 2x is not run, and never quietly run smaller: tell the owner
+the cap and its reason, and ask them for 1x or 2x. The reason: one reader
+reads every claim of a wave and names each one, and from the first trial's
+claims (about 10 a probe), a 3x wave would likely outgrow what one agent
+can read and write. That is an estimate, not a measured limit.
+
+After a compaction, the size is the mission count of wave 1 (`waves[0]` in
+`orders.json`) divided by 12. If you cannot write the 12 or 24 missions
+the size asks for, each attacking a different assumption, say how many you
+can and offer the size that fits. Browser missions are at most a third of a wave.
 
 ## Start clean
 
@@ -39,14 +64,15 @@ step 4, is clean: run there.
 2. Make `~/survey-runs` if it is missing, and check that `git rev-parse`
    finds no repository there. If it finds one, use another folder outside
    every repository, or ask the owner for one.
-3. Write the `/survey` line: the owner's arguments as typed, except for
-   paths, which the new folder cannot resolve. Each path becomes absolute
-   and points into
-   the main checkout, never a worktree, whose branch is not the one to
-   survey and whose name can carry this session's topic. The main checkout
-   is the parent of `git rev-parse --path-format=absolute --git-common-dir`.
-   If the arguments name no repository or area, add that checkout's top
-   folder; with no repository here either, ask the owner which one.
+3. Write the `/survey` line: the owner's arguments as typed, size first if
+   they gave one, except for paths, which the new folder cannot resolve.
+   Each path becomes absolute and points into the main checkout, never a
+   worktree, whose branch is not the one to survey and whose name can carry
+   this session's topic. The main checkout is the parent of
+   `git rev-parse --path-format=absolute --git-common-dir`. A size names no
+   repository: if the arguments name no repository or area, add that
+   checkout's top folder; with no repository here either, ask the owner
+   which one.
 4. Start the session with `start_session`: `initiation` "user_asked" (the
    owner's `/survey` is the ask), `context` "fresh", `cwd` the folder of
    step 2 spelled as the system does (on Windows, with backslashes; the
@@ -62,9 +88,11 @@ step 4, is clean: run there.
 Every agent is also told to use this session's scratchpad. Keep nothing there
 that names an earlier finding; `open` and `wave` move their files out of it.
 
-Ask the cost gate's question before the first launch: 30 agents, about 5
-million tokens, plus one small agent for the context check. Earlier runs are
-the lines of `~/.claude/COSTS.jsonl` whose `step-note` is `survey`; quote them.
+Ask the cost gate's question before the first launch, at the run's size:
+at 1x, 30 agents, about 5 million tokens, plus one small agent for the
+context check; at 2x, 58 agents and about 10 million tokens, saying that
+figure is not yet measured. Earlier runs are the lines of
+`~/.claude/COSTS.jsonl` whose `step-note` is `survey`; quote them.
 
 ## 1. Orders
 
@@ -92,7 +120,8 @@ packages to run. Put the snapshot outside the repository and `~/.claude`.
 
 ## 2. The probe list
 
-Wave 1 is 12 probes, 6 skeptics, 1 reader. `wave.json`:
+Wave 1 is 12 probes, 6 skeptics, 1 reader. At 2x it is 24 probes and 12
+skeptics, still 1 reader. `wave.json`, at 1x:
 
 ```json
 {
@@ -183,9 +212,10 @@ later `wave.json`.
 
 ## 4. Choose, then wave 2
 
-Read the reader's result. Wave 2 is 7 probes, 3 skeptics, 1 reader. Send it
-where the results were surprising and the ground is near unexplored, not
-where the list is longest. At least one mission comes from what nobody
+Read the reader's result. Wave 2 is 7 probes, 3 skeptics, 1 reader; at 2x,
+14 probes and 6 skeptics, still 1 reader. Send it where the results were
+surprising and the ground is near unexplored, not where the list is
+longest. At least one mission comes from what nobody
 tried. Write the choice, and what you passed over, in `STATE.md`.
 
 ## 5. Report
