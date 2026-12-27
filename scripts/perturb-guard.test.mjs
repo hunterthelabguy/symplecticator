@@ -5,7 +5,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, realpathSync, rmSync, readdirSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, realpathSync, rmSync, readdirSync, symlinkSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -65,7 +65,9 @@ symlinkSync(C, join(T, 'link-c'), 'junction');
 test('push: feature branch allowed, default branch refused', () => {
   allowed(bash('git push origin feat'));
   allowed(bash('git push -u origin showcase/2026-11-20-x'));
-  allowed(bash('git push origin main'));
+  // main and master are protected whatever origin/HEAD names (here trunk).
+  refused(bash('git push origin main'), 'main');
+  refused(bash('git push origin HEAD:master'), 'master');
   refused(bash('git push origin trunk'), 'trunk');
   refused(bash("git push origin 'trunk'"), 'trunk');
   refused(bash('git push origin tr\\unk'), 'trunk');
@@ -498,5 +500,219 @@ test('fails closed: malformed JSON, missing fields, a bad input shape', () => {
     run('Read', {}, { raw: JSON.stringify({ cwd: REPO, tool_name: 'Read', tool_input: null }) })]) {
     assert.equal(r.code, 2, r.err);
     assert.match(r.err, /^perturb-guard: refusing, the guard could not decide \(/);
+  }
+});
+
+// Ruling L227: fail closed on the routes an agent could hit by accident (survey 2026-12-26, claims c9, c11, c12,
+// c32, c51, c52, c56). Each refused case has an allowed neighbour.
+const setCfg = (k, v) => git(REPO, 'config', k, v);
+const unsetCfg = (k) => git(REPO, 'config', '--unset', k);
+test('git aliases refused: -c alias.*, --config-env, GIT_CONFIG_* and an alias set in config (c9)', () => {
+  refused(bash('git -c alias.p=push p origin trunk'), 'alias');
+  refused(bash('git -c Alias.ci=commit ci -m zanzibar'), 'alias');
+  // An included file may set an alias or a push refspec (clearing review of 4232cdd).
+  refused(bash('git -c include.path=inc push'), 'include.path');
+  refused(bash('git -c includeIf.gitdir:~/.path=inc zz origin trunk'), 'includeIf');
+  refused(bash('git --config-env=alias.p=X p origin trunk'), 'config-env');
+  refused(bash('GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p origin trunk'), 'GIT_CONFIG');
+  refused(bash('export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push'), 'GIT_CONFIG');
+  refused(bash('GIT_CONFIG_COUNT=1; git status'), 'GIT_CONFIG');
+  allowed(bash('export GIT_PAGER=cat'));
+  setCfg('alias.ci', 'commit');
+  setCfg('alias.log', 'push origin trunk');
+  try {
+    refused(bash('git ci -m zanzibar'), 'alias');
+    // git ignores an alias that shadows a builtin, so the builtin runs and is allowed.
+    allowed(bash('git log -1'));
+  } finally { unsetCfg('alias.ci'); unsetCfg('alias.log'); }
+  allowed(bash('git -c core.x=y status'));
+  allowed(bash('git -c core.x=y push origin feat'));
+});
+test('push target config refused: -c keys, and refspec-less pushes under such config (c11, c32)', () => {
+  onFeat(() => {
+    for (const k of ['remote.origin.push=HEAD:trunk', 'push.default=matching', 'branch.feat.merge=refs/heads/trunk',
+      'remote.origin.mirror=true', 'core.hooksPath=h', 'hook.x.command=true', 'pull.rebase=true']) refused(bash(`git -c ${k} push`), k.split('=')[0]);
+    allowed(bash('git push'));
+    setCfg('remote.origin.push', 'HEAD:trunk');
+    try {
+      refused(bash('git push'), 'remote.origin.push');
+      refused(bash('git push origin'), 'remote.origin.push');
+      refused(bash('git push origin feat'), 'remote.origin.push');
+      allowed(bash('git push origin feat:feat'));
+    } finally { unsetCfg('remote.origin.push'); }
+    for (const v of ['matching', 'upstream', 'tracking']) {
+      setCfg('push.default', v);
+      try { refused(bash('git push'), 'push.default'); } finally { unsetCfg('push.default'); }
+    }
+    // A push refspec in config also maps a refspec with no colon (clearing review of fac2cd3).
+    setCfg('remote.origin.push', 'refs/heads/feat:refs/heads/trunk');
+    try {
+      refused(bash('git push origin feat'), 'remote.origin.push');
+      allowed(bash('git push origin feat:feat'));
+    } finally { unsetCfg('remote.origin.push'); }
+    setCfg('push.default', 'current');
+    try { allowed(bash('git push')); } finally { unsetCfg('push.default'); }
+  });
+});
+test('git config writes refused, reads allowed (c32)', () => {
+  for (const c of ['git config remote.origin.push HEAD:trunk', 'git config --global alias.p push',
+    'git config --add core.x y', 'git config --unset core.x', 'git config set core.x y', 'git config -e',
+    'git config --file .git/config core.x y']) refused(bash(c), 'git config');
+  for (const c of ['git config --get user.name', 'git config user.name', 'git config -l', 'git config --list --show-origin',
+    'git config get user.name', 'git config --get-regexp alias']) allowed(bash(c));
+  // remote writes config too; set-head and rename move the default branch the guard reads (class review of d0fc413).
+  for (const c of ['git remote set-head origin feat', 'git remote rename origin x', 'git remote add m ../origin.git',
+    'git remote set-url --push origin ../other.git', 'git remote rm origin']) refused(bash(c), 'git remote');
+  for (const c of ['git remote', 'git remote -v', 'git remote show origin', 'git remote get-url origin']) allowed(bash(c));
+  // origin/HEAD moved by hand (class review of 10efb06).
+  for (const c of ['git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/feat', 'git symbolic-ref -d refs/remotes/origin/HEAD',
+    'git update-ref --no-deref -d refs/remotes/origin/HEAD', 'git update-ref refs/remotes/origin/trunk HEAD', 'git update-ref --stdin',
+    'git branch -r -d origin/HEAD', 'git branch -d -r origin/HEAD',
+    // Clustered and abbreviated, as git takes them (class review of 3cf0994).
+    'git branch -dr origin/HEAD', 'git branch -rD origin/HEAD', 'git branch -rm origin/feat origin/HEAD',
+    'git branch --rem --del origin/HEAD']) refused(bash(c), 'remote-tracking');
+  refused(run('Write', { file_path: join(REPO, '.git', 'refs', 'remotes', 'origin', 'HEAD') }), 'protected');
+  refused(run('Write', { file_path: join(REPO, '.git', 'packed-refs') }), 'protected');
+  for (const c of ['git symbolic-ref HEAD', 'git symbolic-ref refs/remotes/origin/HEAD', 'git update-ref refs/heads/x HEAD',
+    'git branch -r', 'git branch -r --list', 'git branch -vv', 'git branch -d old', 'git branch -u origin/feat']) allowed(bash(c));
+});
+test('--git-dir, --work-tree and GIT_DIR before a push or commit refused (the guard reads the repo from -C and cd)', () => {
+  for (const c of ['git --git-dir .git push origin trunk', 'git --git-dir=.git push origin feat',
+    'git --work-tree . commit -m clean', 'GIT_DIR=.git git push origin feat']) refused(bash(c), 'git-dir');
+  allowed(bash('git --git-dir=.git log -1'));
+});
+test('every commit or tag maker scanned or refused (c51)', () => {
+  for (const c of ['git merge --no-ff -m zanzibar feat', 'git tag -a v1 -m zanzibar', 'git tag -m zanzibar v1',
+    'git stash push -m zanzibar', 'git stash -m zanzibar', 'git notes add -m zanzibar',
+    'git commit-tree HEAD^{tree} -m zanzibar', 'git pull origin zanzibar']) refused(bash(c), 'zanzibar');
+  for (const c of ['git cherry-pick trunk', 'git revert HEAD', 'git rebase trunk', 'git am x.patch',
+    'git replace --graft HEAD', 'git filter-branch HEAD', 'git fast-import', 'git mktag', 'git subtree split -P x',
+    'git hash-object -w -t commit x', 'git commit -C HEAD', 'git commit -c HEAD', 'git commit --reuse-message=HEAD',
+    'git commit -aC HEAD', 'git notes add -C HEAD',
+    // From the scoped clearing review of 88ba180: these copy another commit's message or note unscanned.
+    'git replay --onto feat trunk..side', 'git commit --squash=HEAD -m clean', 'git commit --fixup=HEAD',
+    'git notes copy HEAD trunk',
+    // From the scoped clearing review of 1067be0: the rest of git's commit makers.
+    'git quiltimport --patches p', 'git history reword HEAD', 'git citool', 'git gui citool',
+    'git hash-object -wtcommit --stdin', 'git hash-object -wt tag x',
+    // They push past the push checks (L230's class table).
+    'git send-pack ../origin.git trunk', 'git http-push https://x/r.git trunk',
+    // From the review of 3c972b5: transport helpers push past the checks; a rebasing pull replays commits.
+    'git remote-https origin https://x/r.git', 'git remote-http origin http://x/r.git', 'git remote-fd 3,4',
+    'git pull --rebase origin trunk', 'git pull -r', 'git pull --rebase=merges']) refused(bash(c), 'git ');
+  setCfg('pull.rebase', 'true');
+  try {
+    refused(bash('git pull origin trunk'), 'rebase');
+    allowed(bash('git pull --no-rebase origin trunk'));
+  } finally { unsetCfg('pull.rebase'); }
+  allowed(bash('git pull --rebase=false origin trunk'));
+  refused(bash('git commit-tree HEAD^{tree}'), 'stdin');
+  // Tags, merges and stashes with a clean message pass; so do the forms that make no object.
+  allowed(bash('git tag -a v1 -m clean'));
+  allowed(bash('git merge --no-ff -m clean feat'));
+  allowed(bash('git commit -m "the -C flag"'));
+  for (const c of ['git tag', 'git tag -l', 'git tag -d v1', 'git stash list', 'git stash pop', 'git notes list',
+    'git rebase --abort', 'git cherry-pick --quit', 'git hash-object -w x']) allowed(bash(c));
+  refused(bash('git status && git tag -a v1 -m clean'), 'after another command');
+  for (const c of ['git status && git tag --contains HEAD', 'git status && git tag -n5', 'git status && git tag --points-at HEAD']) allowed(bash(c));
+  assert.deepEqual(readdirSync(TMP), []);
+});
+test('git dir, hooks, hooksPath and frames are protected (c32, c52)', () => {
+  const gd = join(REPO, '.git');
+  for (const p of [join(gd, 'config'), join(gd, 'hooks', 'post-commit'), join(C, 'skills', 'frames', 'SKILL.md'),
+    join(OTHER, '.git', 'config'), join(OTHER, '.git', 'hooks', 'pre-push')]) {
+    refused(run('Write', { file_path: p }), 'protected');
+  }
+  refused(run('Write', { file_path: join(gd, 'worktrees', 'wt', 'config.worktree') }), 'protected');
+  refused(bash('echo "[remote \\"origin\\"]" >> .git/config'), 'protected');
+  refused(bash('rm -rf .git/hooks'), 'protected');
+  refused(bash('rm -rf ~/.claude/skills/frames'), 'protected');
+  // A path built by a substitution refuses (clearing review of fac2cd3).
+  refused(bash('cp x "$(git rev-parse --git-path hooks)/pre-commit"'), 'substitution');
+  refused(bash('echo x >> "$(git rev-parse --git-dir)/config"'), 'substitution');
+  refused(bash('echo x > `git rev-parse --git-dir`/config'), 'substitution');
+  allowed(bash('echo "$(git rev-parse --git-dir)" > out.txt'));
+  allowed(run('Write', { file_path: join(gd, 'description') }));
+  allowed(run('Write', { file_path: join(C, 'skills', 'frames-notes', 'a.md') }));
+  setCfg('core.hooksPath', 'myhooks');
+  try {
+    refused(run('Write', { file_path: join(REPO, 'myhooks', 'pre-commit') }), 'protected');
+  } finally { unsetCfg('core.hooksPath'); }
+  allowed(run('Write', { file_path: join(REPO, 'myhooks', 'pre-commit') }));
+});
+test('a command the guard does not model is refused when a word names protected config (c12)', () => {
+  for (const c of ['ln -sf /x ~/.claude/settings.json', 'truncate -s0 ~/.claude/settings.json',
+    'install f ~/.claude/settings.json', 'dd if=f of=~/.claude/settings.json', 'rsync f ~/.claude/settings.json',
+    'rsync -a skills/ ~/.claude/', 'find ~/.claude -delete', 'find ~/.claude -name x -exec rm {} +',
+    'touch ~/.claude/skills/frames/SKILL.md', 'chmod 000 ~/.claude/CLAUDE.md', 'mkdir -p ~/.claude/scripts/x',
+    'echo x > "$USERPROFILE/.claude/settings.json"', 'echo x > ${USERPROFILE}/.claude/settings.json',
+    'node x.mjs ~/.claude/settings.json', 'git checkout -- .claude/settings.json',
+    'sed -i s/a/b/ ~/.claude/settings.json a.txt', 'tree -o ~/.claude/settings.json',
+    'find . -maxdepth 0 -fprint .claude/settings.local.json',
+    `git -C "${C}" restore settings.json`]) refused(bash(c), 'protected');
+  mkdirSync(join(REPO, '.claude'), { recursive: true });
+  writeFileSync(join(REPO, '.claude', 'settings.local.json'), '{}');
+  try {
+    refused(bash('git clean -fdx'), 'protected');
+    refused(bash('find . -name x -delete'), 'protected');
+    allowed(bash('git clean -n'));
+  } finally { rmSync(join(REPO, '.claude'), { recursive: true }); }
+  // A repo root holds its git dir, which find and rsync never use to move a push (clearing review of 4232cdd).
+  for (const c of ["find . -name '*.mjs' -exec grep -l foo {} +", "find . -type f -name '*.txt' -delete",
+    'rsync -a ./ ../backup/']) allowed(bash(c));
+  // Readers, an interpreter's own script, and the same commands elsewhere pass.
+  for (const c of ['cat ~/.claude/settings.json', 'ls ~/.claude', 'grep -r x ~/.claude', 'find ~/.claude -name "*.md"',
+    'head -5 ~/.claude/CLAUDE.md', 'node ~/.claude/scripts/costs.mjs table', 'bash ~/.claude/scripts/commit-scan.sh .',
+    'ln -sf a.txt b.txt', 'truncate -s0 b.txt', 'dd if=a.txt of=b.txt', 'rsync a.txt b.txt', 'touch b.txt',
+    'for f in ~/.claude/scripts/*; do echo "$f"; done', 'node --import x ~/.claude/scripts/costs.mjs table',
+    'cut -d, -f1 ~/.claude/settings.json', 'sed -i s/a/b/ a.txt b.txt', 'git checkout -- a.txt', `git -C "${C}" status`]) {
+    allowed(bash(c));
+  }
+  allowed(bash('git clean -fdx', { cwd: OTHER }));
+});
+
+// Ruling L230: deterministic wherever possible. Every git subcommand this git lists is in the guard's class table, and
+// each one the table calls out of scope is named in the header. A missing name fails; an extra one never does, since
+// CI's gits differ by platform and version.
+test('every git subcommand git --list-cmds=main lists is in the guard\'s class table', () => {
+  const src = readFileSync(GUARD, 'utf8');
+  const block = /const GIT_CLASSES = \{([\s\S]*?)\n\};/.exec(src);
+  assert.ok(block, 'no GIT_CLASSES table in perturb-guard.mjs');
+  const classes = new Map([...block[1].matchAll(/^\s*([a-z]+): ['`]([^'`]*)['`]/gm)].map((m) => [m[1], m[2].trim().split(/\s+/)]));
+  assert.deepEqual([...classes.keys()].sort(), ['harmless', 'out', 'push', 'refuse', 'scan']);
+  const all = [...classes.values()].flat();
+  assert.deepEqual(all.filter((s, i) => all.indexOf(s) !== i), [], 'a subcommand in two classes');
+  const r = spawnSync('git', ['--list-cmds=main'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const listed = r.stdout.split('\n').map((s) => s.trim()).filter(Boolean);
+  assert.ok(listed.length > 50, `git listed only ${listed.length} commands`);
+  const missing = listed.filter((s) => !all.includes(s));
+  assert.deepEqual(missing, [], `git subcommands missing from GIT_CLASSES: ${missing.join(', ')}`);
+  const header = src.slice(0, src.indexOf('import '));
+  const unnamed = classes.get('out').filter((s) => !new RegExp(`(^|[\\s,(])${s.replace(/[.-]/g, '\\$&')}($|[\\s,);])`, 'm').test(header));
+  assert.deepEqual(unnamed, [], `out-of-scope subcommands the header does not name: ${unnamed.join(', ')}`);
+});
+
+// Owner's ruling 2026-12-26: main and master stay protected whatever origin/HEAD names, moved or deleted.
+test('main and master refused with origin/HEAD moved or deleted; a feature branch allowed', () => {
+  const pushes = () => {
+    for (const c of ['git push origin main', 'git push origin master', 'git push origin HEAD:refs/heads/main',
+      'git push origin feat:master']) refused(bash(c), 'main and master');
+    allowed(bash('git push origin feat'));
+    allowed(bash('git push origin HEAD:showcase/2026-12-26-x'));
+  };
+  try {
+    git(REPO, 'push', '-q', 'origin', 'trunk:side');
+    git(REPO, 'fetch', '-q', 'origin');
+    git(REPO, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/side');
+    pushes();
+    git(REPO, 'symbolic-ref', '-d', 'refs/remotes/origin/HEAD');
+    pushes();
+    git(REPO, 'checkout', '-q', '-b', 'master');
+    try { refused(bash('git push'), 'master'); } finally { git(REPO, 'checkout', '-q', 'trunk'); git(REPO, 'branch', '-q', '-D', 'master'); }
+  } finally {
+    git(REPO, 'remote', 'set-head', 'origin', 'trunk');
+    git(REPO, 'push', '-q', 'origin', '--delete', 'side');
+    git(REPO, 'fetch', '-q', '--prune', 'origin');
   }
 });
