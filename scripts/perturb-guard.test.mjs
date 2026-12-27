@@ -574,7 +574,10 @@ test('every commit or tag maker scanned or refused (c51)', () => {
     'git commit -aC HEAD', 'git notes add -C HEAD',
     // From the scoped clearing review of 88ba180: these copy another commit's message or note unscanned.
     'git replay --onto feat trunk..side', 'git commit --squash=HEAD -m clean', 'git commit --fixup=HEAD',
-    'git notes copy HEAD trunk']) refused(bash(c), 'git ');
+    'git notes copy HEAD trunk',
+    // From the scoped clearing review of 1067be0: the rest of git's commit makers.
+    'git quiltimport --patches p', 'git history reword HEAD', 'git citool', 'git gui citool',
+    'git hash-object -wtcommit --stdin', 'git hash-object -wt tag x']) refused(bash(c), 'git ');
   refused(bash('git commit-tree HEAD^{tree}'), 'stdin');
   // Tags, merges and stashes with a clean message pass; so do the forms that make no object.
   allowed(bash('git tag -a v1 -m clean'));

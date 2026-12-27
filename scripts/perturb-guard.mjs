@@ -13,8 +13,9 @@
 // - git aliases (-c alias.*, an alias in config, GIT_CONFIG_* and --config-env), -c options that move a push or
 //   the hooks (remote.*.push, remote.*.mirror, push.default, branch.*.merge, core.hooksPath), and git config writes;
 // - git subcommands that make commits or tags from other commits, a patch or stdin (cherry-pick, revert, rebase,
-//   am, replace, replay, filter-branch, fast-import, mktag, subtree, hash-object -t commit|tag, notes copy, commit
-//   or notes -C/-c, commit --squash/--fixup, commit-tree with no -m or -F); before every other one that makes a commit or tag (commit, merge, pull,
+//   am, quiltimport, replace, replay, history, filter-branch, fast-import, mktag, subtree, citool, gui,
+//   hash-object -t commit|tag, notes copy, commit or notes -C/-c, commit --squash/--fixup, commit-tree with no -m
+//   or -F); before every other one that makes a commit or tag (commit, merge, pull,
 //   commit-tree, tag, stash, notes) it runs commit-scan.sh beside it, on the parsed messages, any -F file and the
 //   raw command, and refuses git commit -F - (a message from stdin is not scanned);
 // - writes to or removal of protected paths by redirects, tee, cp, mv, rm, sed -i and git's tree writers, checked
@@ -420,12 +421,13 @@ function configWrites(a) {
 // What a git subcommand does about commit and tag objects: 'scan' (it makes one from a message the guard can read,
 // or none), 'refuse' (it makes one from other commits, a patch or stdin, which the guard cannot read), or null.
 const REBUILDS = new Set(['cherry-pick', 'revert', 'rebase', 'am', 'replace', 'filter-branch', 'filter-repo',
-  'fast-import', 'mktag', 'subtree', 'replay']);
+  'fast-import', 'mktag', 'subtree', 'replay', 'quiltimport', 'history', 'citool', 'gui']);
 function objectKind(sub, a) {
   const pos = a.filter((x) => !x.startsWith('-'));
   if (REBUILDS.has(sub)) return a.includes('--abort') || a.includes('--quit') ? null : 'refuse';
   if (sub === 'hash-object') {
-    return a.some((x, i) => /^(commit|tag)$/.test(x) && /^(-t|--type)$/.test(a[i - 1] ?? '') || /^(-t|--type=)(commit|tag)$/.test(x)) ? 'refuse' : null;
+    // -t in a cluster of short options too (-wt commit, -wtcommit).
+    return a.some((x, i) => /^(commit|tag)$/.test(x) && /^(-[a-zA-Z]*t|--type)$/.test(a[i - 1] ?? '') || /^(-[a-zA-Z]*t|--type=)(commit|tag)$/.test(x)) ? 'refuse' : null;
   }
   if (['commit', 'merge', 'pull', 'commit-tree'].includes(sub)) return 'scan';
   if (sub === 'tag') return pos.length && !a.some((x) => /^(-l|--list|-d|--delete|-v|--verify|-n\d*|--column|--sort|--format|--(no-)?contains|--points-at|--(no-)?merged)(=|$)/.test(x)) ? 'scan' : null;
