@@ -41,7 +41,8 @@
 //   variable ($f; a path built by $(...) or backticks refuses);
 // - files written through a command's own output option that the guard does not model: --output of git diff,
 //   diff-files, diff-index, diff-tree, log, show, whatchanged, range-diff and format-patch; --template of git init,
-//   init-db and clone (hooks copied in); rsync --remove-source-files (a source removed) and the like; archives unpacked
+//   init-db and clone (hooks copied in), and clone's -c (the new repo's config); the file named by git archive -o,
+//   merge-file and interpret-trailers --in-place; rsync --remove-source-files (a source removed) and the like; archives unpacked
 //   into a folder (tar -C, unzip -d); and a path stuck to a short option (curl -o<path>);
 // - moves the guard does not follow: pushd, popd, a bare cd and cd -;
 // - git commands that overwrite tracked protected files without naming them (checkout ., reset --hard, stash pop).
@@ -444,16 +445,16 @@ const GIT_CLASSES = {
   refuse: `am archimport cherry-pick citool cvsimport cvsserver fast-import filter-branch filter-repo gui gui.tcl hash-object
     history http-push mktag p4 quiltimport rebase replace replay revert send-pack subtree svn`,
   push: 'branch config push remote symbolic-ref update-ref',
-  out: `bisect clone diff diff-files diff-index diff-tree difftool difftool--helper for-each-repo format-patch init
-    init-db log mergetool range-diff remote-ext show submodule submodule--helper whatchanged`,
-  harmless: `add annotate apply archive backfill blame bugreport bundle cat-file check-attr check-ignore
+  out: `archive bisect clone diff diff-files diff-index diff-tree difftool difftool--helper for-each-repo format-patch init
+    init-db interpret-trailers log merge-file mergetool range-diff remote-ext show submodule submodule--helper whatchanged`,
+  harmless: `add annotate apply backfill blame bugreport bundle cat-file check-attr check-ignore
     check-mailmap check-ref-format checkout checkout--worker checkout-index cherry clean column commit-graph
     count-objects credential credential-cache credential-cache--daemon credential-gnome-keyring credential-libsecret
     credential-netrc credential-osxkeychain credential-store credential-wincred cvsexportcommit daemon
     describe diagnose diff-pairs fast-export fetch fetch-pack fmt-merge-msg for-each-ref format-rev fsck fsck-objects
     fsmonitor--daemon gc get-tar-commit-id grep gui--askpass gui--askyesno help hook http-backend http-fetch
-    imap-send index-pack instaweb interpret-trailers jump last-modified ls-files ls-remote ls-tree mailinfo mailsplit
-    maintenance merge-base merge-file merge-index merge-octopus merge-one-file merge-ours merge-recursive
+    imap-send index-pack instaweb jump last-modified ls-files ls-remote ls-tree mailinfo mailsplit
+    maintenance merge-base merge-index merge-octopus merge-one-file merge-ours merge-recursive
     merge-recursive-ours merge-recursive-theirs merge-resolve merge-subtree merge-tree mergetool--lib mktree
     multi-pack-index mv name-rev pack-objects pack-redundant pack-refs patch-id pickaxe prune prune-packed
     read-tree receive-pack reflog refs remote-fd remote-ftp remote-ftps remote-http remote-https
@@ -739,7 +740,8 @@ function bash(command, start) {
       const plainArgs = args.filter((a) => !a.startsWith('-'));
       if ((sub === 'symbolic-ref' && (plainArgs.length >= 2 || args.some((a) => /^(-d|--delete)$/.test(a))) && plainArgs.some(tracking))
         || (sub === 'update-ref' && (args.includes('--stdin') || plainArgs.some(tracking)))
-        || (sub === 'branch' && args.some((a) => /^(-r|--remotes)$/.test(a)) && args.some((a) => /^(-[dDmMcC]|--delete|--move|--copy)$/.test(a)))) {
+        // Short options clustered (-dr) and long ones abbreviated (--rem, --del), as git takes them.
+        || (sub === 'branch' && args.some((a) => /^(-[a-zA-Z]*r|--rem)/.test(a)) && args.some((a) => /^(-[a-zA-Z]*[dDmMcC]|--(del|mov|mo$|cop))/.test(a)))) {
         refuse(`git ${sub} ${args.join(' ')}`, 'it writes a remote-tracking ref; origin/HEAD tells the guard which branch is the default');
       }
       if (sub === 'config' && configWrites(args)) refuse(`git config ${args.join(' ')}`, 'it writes git config, which can change where a push goes, add an alias or move the hooks');

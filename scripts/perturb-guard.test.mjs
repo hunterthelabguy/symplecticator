@@ -565,11 +565,14 @@ test('git config writes refused, reads allowed (c32)', () => {
   // origin/HEAD moved by hand (class review of 10efb06).
   for (const c of ['git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/feat', 'git symbolic-ref -d refs/remotes/origin/HEAD',
     'git update-ref --no-deref -d refs/remotes/origin/HEAD', 'git update-ref refs/remotes/origin/trunk HEAD', 'git update-ref --stdin',
-    'git branch -r -d origin/HEAD', 'git branch -d -r origin/HEAD']) refused(bash(c), 'remote-tracking');
+    'git branch -r -d origin/HEAD', 'git branch -d -r origin/HEAD',
+    // Clustered and abbreviated, as git takes them (class review of 3cf0994).
+    'git branch -dr origin/HEAD', 'git branch -rD origin/HEAD', 'git branch -rm origin/feat origin/HEAD',
+    'git branch --rem --del origin/HEAD']) refused(bash(c), 'remote-tracking');
   refused(run('Write', { file_path: join(REPO, '.git', 'refs', 'remotes', 'origin', 'HEAD') }), 'protected');
   refused(run('Write', { file_path: join(REPO, '.git', 'packed-refs') }), 'protected');
   for (const c of ['git symbolic-ref HEAD', 'git symbolic-ref refs/remotes/origin/HEAD', 'git update-ref refs/heads/x HEAD',
-    'git branch -r', 'git branch -d old', 'git branch -u origin/feat']) allowed(bash(c));
+    'git branch -r', 'git branch -r --list', 'git branch -vv', 'git branch -d old', 'git branch -u origin/feat']) allowed(bash(c));
 });
 test('--git-dir, --work-tree and GIT_DIR before a push or commit refused (the guard reads the repo from -C and cd)', () => {
   for (const c of ['git --git-dir .git push origin trunk', 'git --git-dir=.git push origin feat',
