@@ -12,7 +12,8 @@
 // - gh pr merge, and deleting a remote branch outside showcase/;
 // - git aliases (-c alias.*, an alias in config, GIT_CONFIG_* and --config-env), -c options that move a push or
 //   the hooks (remote.*.push, remote.*.mirror, push.default, branch.*.merge, core.hooksPath), git config writes, and
-//   git remote add, rename, remove, set-head, set-branches and set-url;
+//   git remote add, rename, remove, set-head, set-branches and set-url, and writes to a remote-tracking ref
+//   (symbolic-ref, update-ref, branch -r -d), since origin/HEAD names the default branch;
 // - git subcommands that make commits or tags from other commits, a patch or stdin (cherry-pick, revert, rebase,
 //   am, quiltimport, replace, replay, history, filter-branch, fast-import, mktag, subtree, citool, gui, svn, p4,
 //   cvsimport, cvsserver, archimport, send-pack and http-push (past the push checks),
@@ -164,8 +165,9 @@ function protectedRules(cwd) {
   }
   return rules;
 }
-// Any repo's git config and hooks, by spelling: the guard asks git only about the working repo.
-const GITDIR_RE = /\/\.git\/(?:config(?:\.worktree)?$|hooks(?:\/|$)|worktrees\/[^/]+\/config\.worktree$)/;
+// Any repo's git config and hooks, by spelling: the guard asks git only about the working repo. Also origin/HEAD's
+// file and packed-refs, which hold the default branch the guard reads.
+const GITDIR_RE = /\/\.git\/(?:config(?:\.worktree)?$|hooks(?:\/|$)|worktrees\/[^/]+\/config\.worktree$|refs\/remotes\/[^/]+\/HEAD$|packed-refs$)/i;
 function isProtected(p, cwd, rules) {
   const ts = spellings(p, cwd);
   return ts.some((t) => GITDIR_RE.test(t)) || rules.some((r) => r.paths.some((q) => ts.some((t) => t === q || (r.tree && t.startsWith(q + '/')))));
@@ -429,8 +431,9 @@ function configWrites(a) {
 //   stash and notes to the forms that make one).
 // - refuse: makes commits or tags the guard cannot scan (from other commits, a patch, stdin or a GUI), or pushes
 //   past the push checks (send-pack, http-push); --abort and --quit pass. hash-object only with -t commit or tag.
-// - push: checked for where a push goes (push's refspecs and config); config writes refused, and remote's verbs that
-//   write it (set-head and rename move the default branch the guard reads from origin/HEAD).
+// - push: checked for where a push goes (push's refspecs and config); config writes refused, remote's verbs that
+//   write it, and writes to a remote-tracking ref by symbolic-ref, update-ref and branch -r (set-head, rename and
+//   those move origin/HEAD, which the guard reads as the default branch).
 // - out: can do what the ruling names by a route the header lists as out of scope.
 // - harmless: makes no commit or tag and moves no push. Its paths are still checked (redirects, tree writers such
 //   as checkout and reset, git clean); what else it does is not the guard's.
@@ -440,10 +443,10 @@ const GIT_CLASSES = {
   scan: 'commit commit-tree merge notes pull stash tag',
   refuse: `am archimport cherry-pick citool cvsimport cvsserver fast-import filter-branch filter-repo gui gui.tcl hash-object
     history http-push mktag p4 quiltimport rebase replace replay revert send-pack subtree svn`,
-  push: 'config push remote',
+  push: 'branch config push remote symbolic-ref update-ref',
   out: `bisect clone diff diff-files diff-index diff-tree difftool difftool--helper for-each-repo format-patch init
     init-db log mergetool range-diff remote-ext show submodule submodule--helper whatchanged`,
-  harmless: `add annotate apply archive backfill blame branch bugreport bundle cat-file check-attr check-ignore
+  harmless: `add annotate apply archive backfill blame bugreport bundle cat-file check-attr check-ignore
     check-mailmap check-ref-format checkout checkout--worker checkout-index cherry clean column commit-graph
     count-objects credential credential-cache credential-cache--daemon credential-gnome-keyring credential-libsecret
     credential-netrc credential-osxkeychain credential-store credential-wincred cvsexportcommit daemon
@@ -456,7 +459,7 @@ const GIT_CLASSES = {
     read-tree receive-pack reflog refs remote-fd remote-ftp remote-ftps remote-http remote-https
     remote-testsvn repack repo request-pull rerere reset restore rev-list rev-parse rm send-email sh-i18n
     sh-i18n--envsubst sh-setup shell shortlog show-branch show-index show-ref sparse-checkout stage status
-    stripspace survey switch symbolic-ref unpack-file unpack-objects update update-index update-ref
+    stripspace survey switch unpack-file unpack-objects update update-index
     update-server-info upload-archive upload-archive--writer upload-pack url-parse var verify-commit verify-pack
     verify-tag
     version web--browse worktree write-tree`,
@@ -729,6 +732,15 @@ function bash(command, start) {
       const verb = args.find((a) => !a.startsWith('-'));
       if (sub === 'remote' && ['add', 'rename', 'remove', 'rm', 'set-head', 'set-branches', 'set-url'].includes(verb)) {
         refuse(`git remote ${verb}`, 'it writes git config and can move where a push goes or the default branch the guard reads');
+      }
+      // A remote-tracking ref (origin/HEAD among them) written by hand: symbolic-ref with a target or -d, update-ref
+      // on one or from stdin, branch -r with a delete or move.
+      const tracking = (a) => /^(refs\/remotes\/|[^-/][^/]*\/HEAD$)/.test(a);
+      const plainArgs = args.filter((a) => !a.startsWith('-'));
+      if ((sub === 'symbolic-ref' && (plainArgs.length >= 2 || args.some((a) => /^(-d|--delete)$/.test(a))) && plainArgs.some(tracking))
+        || (sub === 'update-ref' && (args.includes('--stdin') || plainArgs.some(tracking)))
+        || (sub === 'branch' && args.some((a) => /^(-r|--remotes)$/.test(a)) && args.some((a) => /^(-[dDmMcC]|--delete|--move|--copy)$/.test(a)))) {
+        refuse(`git ${sub} ${args.join(' ')}`, 'it writes a remote-tracking ref; origin/HEAD tells the guard which branch is the default');
       }
       if (sub === 'config' && configWrites(args)) refuse(`git config ${args.join(' ')}`, 'it writes git config, which can change where a push goes, add an alias or move the hooks');
       const kind = objectKind(sub, args);
