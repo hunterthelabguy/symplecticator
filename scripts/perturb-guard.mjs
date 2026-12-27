@@ -12,12 +12,14 @@
 //   and a push with no refspec when git config (any file) sets a push refspec, a mirror or a wider push.default;
 // - gh pr merge, and deleting a remote branch outside showcase/;
 // - git aliases (-c alias.*, an alias in config, GIT_CONFIG_* and --config-env), -c options that move a push or
-//   the hooks (remote.*.push, remote.*.mirror, push.default, branch.*.merge, core.hooksPath), git config writes, and
+//   the hooks (remote.*.push, remote.*.mirror, push.default, branch.*.merge, core.hooksPath, hook.*, and pull.rebase
+//   and branch.*.rebase), git config writes, and
 //   git remote add, rename, remove, set-head, set-branches and set-url, and writes to a remote-tracking ref
 //   (symbolic-ref, update-ref, branch -r -d), since origin/HEAD names the default branch;
 // - git subcommands that make commits or tags from other commits, a patch or stdin (cherry-pick, revert, rebase,
 //   am, quiltimport, replace, replay, history, filter-branch, fast-import, mktag, subtree, citool, gui, svn, p4,
-//   cvsimport, cvsserver, archimport, send-pack and http-push (past the push checks),
+//   cvsimport, cvsserver, archimport, a pull that rebases, send-pack, http-push and the remote-* transport helpers
+//   (past the push checks),
 //   hash-object -t commit|tag, notes copy, commit or notes -C/-c, commit --squash/--fixup, commit-tree with no -m
 //   or -F); before every other one that makes a commit or tag (commit, merge, pull,
 //   commit-tree, tag, stash, notes) it runs commit-scan.sh beside it, on the parsed messages, any -F file and the
@@ -404,7 +406,8 @@ function gitArgs(w) {
 
 // -c names that change where a push goes, add an alias or move the hooks: refused, since the guard reads none.
 // include.path and includeIf.*.path pull in a file that may set any of them.
-const CFG_KEYS = /^(alias\..+|remote\..+\.(push|mirror)|push\.default|branch\..+\.merge|core\.hookspath|include\..+|includeif\..+)$/;
+// hook.* sets a config hook (git 2.54); pull.rebase and branch.*.rebase turn a pull into a rebase.
+const CFG_KEYS = /^(alias\..+|remote\..+\.(push|mirror)|push\.default|branch\..+\.(merge|rebase)|core\.hookspath|include\..+|includeif\..+|hook\..+|pull\.rebase)$/;
 // A subcommand that config names as an alias and that is not one of git's own commands (git ignores an alias that
 // shadows one). The command list is asked for only when an alias answers.
 let gitCmds = null;
@@ -443,7 +446,8 @@ function configWrites(a) {
 // them; an extra name never fails the test.
 const GIT_CLASSES = {
   scan: 'commit commit-tree merge notes pull stash tag',
-  refuse: `am archimport cherry-pick citool cvsimport cvsserver fast-import filter-branch filter-repo gui gui.tcl hash-object
+  refuse: `am archimport cherry-pick citool cvsimport cvsserver fast-import remote-fd remote-ftp remote-ftps remote-http
+    remote-https filter-branch filter-repo gui gui.tcl hash-object
     history http-push mktag p4 quiltimport rebase replace replay revert send-pack subtree svn`,
   push: 'branch config push remote symbolic-ref update-ref',
   out: `archive bisect clone diff diff-files diff-index diff-tree difftool difftool--helper for-each-repo format-patch init
@@ -458,7 +462,7 @@ const GIT_CLASSES = {
     maintenance merge-base merge-index merge-octopus merge-one-file merge-ours merge-recursive
     merge-recursive-ours merge-recursive-theirs merge-resolve merge-subtree merge-tree mergetool--lib mktree
     multi-pack-index mv name-rev pack-objects pack-redundant pack-refs patch-id pickaxe prune prune-packed
-    read-tree receive-pack reflog refs remote-fd remote-ftp remote-ftps remote-http remote-https
+    read-tree receive-pack reflog refs
     remote-testsvn repack repo request-pull rerere reset restore rev-list rev-parse rm send-email sh-i18n
     sh-i18n--envsubst sh-setup shell shortlog show-branch show-index show-ref sparse-checkout stage status
     stripspace survey switch unpack-file unpack-objects update update-index
@@ -750,6 +754,15 @@ function bash(command, start) {
         refuse(`git ${sub} ${args.join(' ')}`, 'it writes a remote-tracking ref; origin/HEAD tells the guard which branch is the default');
       }
       if (sub === 'config' && configWrites(args)) refuse(`git config ${args.join(' ')}`, 'it writes git config, which can change where a push goes, add an alias or move the hooks');
+      // A pull that rebases replays commits, as rebase does: by option, or by pull.rebase or branch.<name>.rebase.
+      if (sub === 'pull' && !args.includes('--no-rebase')) {
+        const set = (v) => /^(true|merges|interactive|i|m)$/.test(v);
+        const opt = args.find((a) => /^(-r|--rebase)$/.test(a) || /^--rebase=/.test(a));
+        if ((opt && (!opt.includes('=') || set(opt.split('=')[1])))
+          || set(git(repo, 'config', '--get', 'pull.rebase')) || set(git(repo, 'config', '--get', `branch.${currentBranch(repo)}.rebase`))) {
+          refuse('git pull with a rebase', 'it replays commits from other commits, which the guard cannot scan, as rebase does');
+        }
+      }
       const kind = objectKind(sub, args);
       if (kind === 'refuse') refuse(`git ${sub}`, 'it makes commits or tags the guard cannot scan, or pushes past its checks');
       if (sub === 'push' || kind === 'scan') {

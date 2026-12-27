@@ -531,7 +531,7 @@ test('git aliases refused: -c alias.*, --config-env, GIT_CONFIG_* and an alias s
 test('push target config refused: -c keys, and refspec-less pushes under such config (c11, c32)', () => {
   onFeat(() => {
     for (const k of ['remote.origin.push=HEAD:trunk', 'push.default=matching', 'branch.feat.merge=refs/heads/trunk',
-      'remote.origin.mirror=true', 'core.hooksPath=h']) refused(bash(`git -c ${k} push`), k.split('=')[0]);
+      'remote.origin.mirror=true', 'core.hooksPath=h', 'hook.x.command=true', 'pull.rebase=true']) refused(bash(`git -c ${k} push`), k.split('=')[0]);
     allowed(bash('git push'));
     setCfg('remote.origin.push', 'HEAD:trunk');
     try {
@@ -596,7 +596,16 @@ test('every commit or tag maker scanned or refused (c51)', () => {
     'git quiltimport --patches p', 'git history reword HEAD', 'git citool', 'git gui citool',
     'git hash-object -wtcommit --stdin', 'git hash-object -wt tag x',
     // They push past the push checks (L230's class table).
-    'git send-pack ../origin.git trunk', 'git http-push https://x/r.git trunk']) refused(bash(c), 'git ');
+    'git send-pack ../origin.git trunk', 'git http-push https://x/r.git trunk',
+    // From the review of 3c972b5: transport helpers push past the checks; a rebasing pull replays commits.
+    'git remote-https origin https://x/r.git', 'git remote-http origin http://x/r.git', 'git remote-fd 3,4',
+    'git pull --rebase origin trunk', 'git pull -r', 'git pull --rebase=merges']) refused(bash(c), 'git ');
+  setCfg('pull.rebase', 'true');
+  try {
+    refused(bash('git pull origin trunk'), 'rebase');
+    allowed(bash('git pull --no-rebase origin trunk'));
+  } finally { unsetCfg('pull.rebase'); }
+  allowed(bash('git pull --rebase=false origin trunk'));
   refused(bash('git commit-tree HEAD^{tree}'), 'stdin');
   // Tags, merges and stashes with a clean message pass; so do the forms that make no object.
   allowed(bash('git tag -a v1 -m clean'));
