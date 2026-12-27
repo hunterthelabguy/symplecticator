@@ -445,9 +445,9 @@ const GIT_CLASSES = {
     check-mailmap check-ref-format checkout checkout--worker checkout-index cherry clean column commit-graph
     count-objects credential credential-cache credential-cache--daemon credential-gnome-keyring credential-libsecret
     credential-netrc credential-osxkeychain credential-store credential-wincred cvsexportcommit cvsserver daemon
-    describe diagnose diff-pairs fast-export fetch fetch-pack fmt-merge-msg for-each-ref fsck fsck-objects
+    describe diagnose diff-pairs fast-export fetch fetch-pack fmt-merge-msg for-each-ref format-rev fsck fsck-objects
     fsmonitor--daemon gc get-tar-commit-id grep gui--askpass gui--askyesno help hook http-backend http-fetch
-    imap-send index-pack instaweb interpret-trailers last-modified ls-files ls-remote ls-tree mailinfo mailsplit
+    imap-send index-pack instaweb interpret-trailers jump last-modified ls-files ls-remote ls-tree mailinfo mailsplit
     maintenance merge-base merge-file merge-index merge-octopus merge-one-file merge-ours merge-recursive
     merge-recursive-ours merge-recursive-theirs merge-resolve merge-subtree merge-tree mergetool--lib mktree
     multi-pack-index mv name-rev pack-objects pack-redundant pack-refs patch-id pickaxe prune prune-packed
@@ -455,7 +455,8 @@ const GIT_CLASSES = {
     remote-testsvn repack repo request-pull rerere reset restore rev-list rev-parse rm send-email sh-i18n
     sh-i18n--envsubst sh-setup shell shortlog show-branch show-index show-ref sparse-checkout stage status
     stripspace survey switch symbolic-ref unpack-file unpack-objects update update-index update-ref
-    update-server-info upload-archive upload-archive--writer upload-pack var verify-commit verify-pack verify-tag
+    update-server-info upload-archive upload-archive--writer upload-pack url-parse var verify-commit verify-pack
+    verify-tag
     version web--browse worktree write-tree`,
 };
 const GIT_SUBS = new Map(Object.entries(GIT_CLASSES).flatMap(([k, v]) => v.trim().split(/\s+/).map((s) => [s, k])));
